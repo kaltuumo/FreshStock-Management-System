@@ -1,0 +1,257 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import Sidebar from '../../components/Sidebar';
+import Topbar from '../../components/Topbar';
+import AddCustomers from './AddCustomers';
+import UpdateCustomer from './UpdateCustomer';
+import DeleteCustomer from './DeleteCustomer';
+import {
+  Users,
+  Plus,
+  SquarePen,
+  Trash2,
+  RefreshCw,
+} from 'lucide-react';
+import { getAllCustomers } from '../../api/customersApi';
+
+export default function Customers() {
+  const [activeTab, setActiveTab] = useState('customers');
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  const [customers, setCustomers] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  const [isAddOpen, setIsAddOpen] = useState(false);
+  const [updatingCustomer, setUpdatingCustomer] = useState(null);
+  const [deletingCustomer, setDeletingCustomer] = useState(null);
+
+  const fetchCustomers = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const data = await getAllCustomers();
+      setCustomers(Array.isArray(data) ? data : []);
+    } catch (err) {
+      setError(
+        err?.response?.data?.message ||
+          err?.message ||
+          'Waa la waayay xogta Customers-ka ee database-ka.'
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchCustomers();
+  }, [fetchCustomers]);
+
+  const handleCreated = (savedDoc) => {
+    if (!savedDoc) {
+      fetchCustomers();
+      return;
+    }
+    setCustomers((prev) => [savedDoc, ...prev]);
+    setIsAddOpen(false);
+  };
+
+  const handleUpdated = (updatedDoc) => {
+    if (!updatedDoc) {
+      fetchCustomers();
+      return;
+    }
+    const updatedId = updatedDoc._id || updatedDoc.id;
+    setCustomers((prev) =>
+      prev.map((item) =>
+        (item._id || item.id) === updatedId ? { ...item, ...updatedDoc } : item
+      )
+    );
+  };
+
+  const handleDeleted = (deletedId) => {
+    setCustomers((prev) =>
+      prev.filter((item) => (item._id || item.id) !== deletedId)
+    );
+  };
+
+  return (
+    <div className="min-h-screen flex items-stretch bg-[#f4f7f5] relative">
+      <Sidebar
+        activeTab={activeTab}
+        setActiveTab={setActiveTab}
+        sidebarOpen={sidebarOpen}
+        setSidebarOpen={setSidebarOpen}
+      />
+
+      {/* MAIN CONTENT */}
+      <div className="flex-1 bg-white p-5 md:p-7 overflow-y-auto">
+        <Topbar setSidebarOpen={setSidebarOpen} />
+
+        {/* Page Header */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6">
+          <div className="flex items-center gap-3.5">
+            <div className="w-12 h-12 rounded-2xl bg-[#e6f9ed] border border-[#c6efd5] text-[#16a34a] flex items-center justify-center shrink-0">
+              <Users className="w-7 h-7" strokeWidth={2.2} />
+            </div>
+            <div>
+              <h2 className="text-2xl font-extrabold text-[#072916] leading-tight">
+                Customers
+              </h2>
+              <p className="text-xs sm:text-sm text-gray-500">
+                Manage customers from database
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5 self-start sm:self-auto">
+            <button
+              type="button"
+              onClick={fetchCustomers}
+              disabled={loading}
+              className="inline-flex items-center gap-2 border border-gray-300 hover:bg-gray-50 text-gray-700 font-semibold text-sm px-4 py-2.5 rounded-xl transition cursor-pointer disabled:opacity-60"
+            >
+              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+              <span>Refresh</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsAddOpen(true)}
+              className="inline-flex items-center gap-2 bg-[#0b7a3e] hover:bg-[#096232] text-white font-semibold text-sm px-5 py-2.5 rounded-xl shadow-sm transition cursor-pointer"
+            >
+              <Plus className="w-4 h-4" strokeWidth={2.5} />
+              <span>Add Customer</span>
+            </button>
+          </div>
+        </div>
+
+        {error && (
+          <div className="mb-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+            {error}
+          </div>
+        )}
+
+        {/* Customers Table Card */}
+        <div className="bg-white rounded-2xl border border-gray-200/90 shadow-sm overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-sm">
+              <thead>
+                <tr className="border-b border-gray-200 text-gray-800 font-bold bg-[#fafcfb]">
+                  <th className="py-3.5 px-5 w-16">#</th>
+                  <th className="py-3.5 px-5">Full Name</th>
+                  <th className="py-3.5 px-5">Phone</th>
+                  <th className="py-3.5 px-5">Email</th>
+                  <th className="py-3.5 px-5">Address</th>
+                  <th className="py-3.5 px-5">Status</th>
+                  <th className="py-3.5 px-5 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {loading ? (
+                  <tr>
+                    <td
+                      colSpan={7}
+                      className="py-10 text-center text-gray-500 text-sm"
+                    >
+                      Soo raraya customers-ka database-ka...
+                    </td>
+                  </tr>
+                ) : customers.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={7}
+                      className="py-10 text-center text-gray-500 text-sm"
+                    >
+                      Weli customer lama darin database-ka.
+                    </td>
+                  </tr>
+                ) : (
+                  customers.map((customer, index) => {
+                    const id = customer._id || customer.id;
+
+                    return (
+                      <tr
+                        key={id || index}
+                        className="border-b border-gray-100 last:border-none hover:bg-gray-50/80 transition"
+                      >
+                        <td className="py-4 px-5 text-gray-700 font-medium">
+                          {index + 1}
+                        </td>
+                        <td className="py-4 px-5 font-bold text-gray-900">
+                          {customer.fullname || customer.name || '-'}
+                        </td>
+                        <td className="py-4 px-5 text-gray-800">
+                          {customer.phone || '-'}
+                        </td>
+                        <td className="py-4 px-5 text-gray-800">
+                          {customer.email || '-'}
+                        </td>
+                        <td className="py-4 px-5 text-gray-800">
+                          {customer.address || '-'}
+                        </td>
+                        <td className="py-4 px-5">
+                          <span
+                            className={`inline-flex px-2.5 py-0.5 rounded-full text-xs font-bold ${
+                              (customer.status || 'Active') === 'Active'
+                                ? 'bg-green-50 text-green-700 border border-green-200'
+                                : 'bg-gray-100 text-gray-700 border border-gray-200'
+                            }`}
+                          >
+                            {customer.status || 'Active'}
+                          </span>
+                        </td>
+                        <td className="py-4 px-5">
+                          <div className="flex items-center justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setUpdatingCustomer(customer)}
+                              title="Update Customer"
+                              className="w-9 h-9 rounded-lg bg-[#2563eb] hover:bg-[#1d4ed8] text-white flex items-center justify-center shadow-sm transition cursor-pointer"
+                            >
+                              <SquarePen className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDeletingCustomer(customer)}
+                              title="Delete Customer"
+                              className="w-9 h-9 rounded-lg bg-[#dc2626] hover:bg-[#b91c1c] text-white flex items-center justify-center shadow-sm transition cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      {/* Add Customer Modal */}
+      <AddCustomers
+        isOpen={isAddOpen}
+        onClose={() => setIsAddOpen(false)}
+        onSave={handleCreated}
+      />
+
+      {/* Update Customer Modal */}
+      <UpdateCustomer
+        isOpen={Boolean(updatingCustomer)}
+        onClose={() => setUpdatingCustomer(null)}
+        customer={updatingCustomer}
+        onUpdated={handleUpdated}
+      />
+
+      {/* Delete Customer Modal */}
+      <DeleteCustomer
+        isOpen={Boolean(deletingCustomer)}
+        onClose={() => setDeletingCustomer(null)}
+        customer={deletingCustomer}
+        onDeleted={handleDeleted}
+      />
+    </div>
+  );
+}
