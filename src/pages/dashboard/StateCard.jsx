@@ -12,6 +12,7 @@ const DEFAULT_STATS = {
   totalStockIn: 0,
   totalStockOut: 0,
   currentStock: 0,
+  totalSales: 0,
   todaysSales: 0,
 };
 
@@ -26,11 +27,11 @@ const toSafeNumber = (val, fallback = 0) => {
 };
 
 const formatNumber = (val) => toSafeNumber(val, 0).toLocaleString();
+
 const formatCurrency = (val) => {
   const num = toSafeNumber(val, 0);
-  const hasDecimals = Math.abs(num % 1) > 0;
   return `$${num.toLocaleString(undefined, {
-    minimumFractionDigits: hasDecimals ? 2 : 0,
+    minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;
 };
@@ -94,7 +95,6 @@ const getSaleAmount = (item) => {
     item?.saleTotal ??
     item?.grandTotal ??
     item?.amount ??
-    item?.price ??
     item?.subtotal;
 
   if (direct !== undefined && direct !== null && String(direct).trim() !== '') {
@@ -103,7 +103,7 @@ const getSaleAmount = (item) => {
 
   const qty = getQuantity(item);
   const unit = toSafeNumber(
-    item?.unit ?? item?.unitPrice ?? item?.rate ?? 0,
+    item?.unit ?? item?.unitPrice ?? item?.rate ?? item?.price ?? 0,
     0
   );
   return qty * unit;
@@ -162,6 +162,7 @@ export default function StateCard({ stats: externalStats }) {
     if (externalStats) {
       const inVal = toSafeNumber(externalStats.totalStockIn, 0);
       const outVal = toSafeNumber(externalStats.totalStockOut, 0);
+      const todaySales = toSafeNumber(externalStats.todaysSales, 0);
       setStats({
         totalStockIn: inVal,
         totalStockOut: outVal,
@@ -169,7 +170,11 @@ export default function StateCard({ stats: externalStats }) {
           externalStats.currentStock !== undefined
             ? toSafeNumber(externalStats.currentStock, 0)
             : inVal - outVal,
-        todaysSales: toSafeNumber(externalStats.todaysSales, 0),
+        totalSales:
+          externalStats.totalSales !== undefined
+            ? toSafeNumber(externalStats.totalSales, 0)
+            : todaySales,
+        todaysSales: todaySales,
       });
       setLoading(false);
       setErrorMsg('');
@@ -204,6 +209,11 @@ export default function StateCard({ stats: externalStats }) {
         );
         const currentStock = totalStockIn - totalStockOut;
 
+        const totalSales = stockOutRows.reduce(
+          (sum, item) => sum + getSaleAmount(item),
+          0
+        );
+
         const today = getMogadishuToday();
         const todaysSales = stockOutRows.reduce((sum, item) => {
           const recDate = getRecordDate(item);
@@ -214,6 +224,7 @@ export default function StateCard({ stats: externalStats }) {
           totalStockIn,
           totalStockOut,
           currentStock,
+          totalSales,
           todaysSales,
         });
       } catch (err) {
@@ -261,9 +272,10 @@ export default function StateCard({ stats: externalStats }) {
       iconClass: 'bg-[#2563eb]',
     },
     {
-      id: 'todays-sales',
-      title: "Today's Sales",
-      value: formatCurrency(stats.todaysSales),
+      id: 'total-sales',
+      title: 'Total Sales',
+      value: formatCurrency(stats.totalSales),
+      subtitle: `Today: ${formatCurrency(stats.todaysSales)}`,
       icon: BadgeDollarSign,
       cardClass: 'bg-[#fef6dc] border-[#fae9b5]',
       iconClass: 'bg-[#f59e0b]',
@@ -290,6 +302,11 @@ export default function StateCard({ stats: externalStats }) {
                 <h3 className="text-2xl font-extrabold text-gray-900 mt-0.5">
                   {loading ? '...' : item.value}
                 </h3>
+                {item.subtitle && (
+                  <p className="text-[11px] font-medium text-gray-600 mt-0.5">
+                    {loading ? '' : item.subtitle}
+                  </p>
+                )}
               </div>
             </div>
           );

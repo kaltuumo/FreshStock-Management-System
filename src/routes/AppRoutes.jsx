@@ -1,4 +1,5 @@
 import { Routes, Route, Navigate } from "react-router-dom";
+import { ProtectedRoute, PublicOnlyRoute } from "./ProtectedRoute";
 
 import Login from "../pages/auth/login";
 import Dashboard from "../pages/dashboard/Dashboard";
@@ -12,20 +13,38 @@ import ProfitLoss from "../pages/ProfitLoss/ProfitLoss";
 import Reports from "../pages/Reports/Reports";
 import Users from "../pages/Users/Users";
 
+const PROTECTED_ROUTES = [
+  { path: "/dashboard", element: <Dashboard /> },
+  { path: "/stock-in", element: <StockIn /> },
+  { path: "/stock-out", element: <StockOut /> },
+  { path: "/inventory", element: <Inventory /> },
+  { path: "/suppliers", element: <Suppliers /> },
+  { path: "/customers", element: <Customers /> },
+  { path: "/expenses", element: <Expenses /> },
+  { path: "/profit-loss", element: <ProfitLoss /> },
+  { path: "/reports", element: <Reports /> },
+  { path: "/settings", element: <Users /> },
+];
+
 function AppRoutes() {
   return (
     <Routes>
-      <Route path="/login" element={<Login />} />
-      <Route path="/dashboard" element={<Dashboard />} />
-      <Route path="/stock-in" element={<StockIn />} />
-     <Route path="/stock-out" element={<StockOut />} />
-     <Route path="/inventory" element={<Inventory />} />
-     <Route path="/suppliers" element={<Suppliers />} />
-     <Route path="/customers" element={<Customers />} />
-     <Route path="/expenses" element={<Expenses />} />
-     <Route path="/profit-loss" element={<ProfitLoss />} />
-     <Route path="/reports" element={<Reports />} />
-     <Route path="/settings" element={<Users />} />
+      <Route
+        path="/login"
+        element={
+          <PublicOnlyRoute>
+            <Login />
+          </PublicOnlyRoute>
+        }
+      />
+
+      {PROTECTED_ROUTES.map(({ path, element }) => (
+        <Route
+          key={path}
+          path={path}
+          element={<ProtectedRoute>{element}</ProtectedRoute>}
+        />
+      ))}
 
       <Route path="/stockin" element={<Navigate to="/stock-in" replace />} />
       <Route path="/" element={<Navigate to="/login" replace />} />

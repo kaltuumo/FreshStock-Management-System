@@ -1,5 +1,5 @@
-import React from 'react';
-import { useNavigate } from 'react-router-dom';
+import React from "react";
+import { useNavigate } from "react-router-dom";
 import {
   Home,
   PlusSquare,
@@ -12,20 +12,20 @@ import {
   FileText,
   Settings,
   LogOut,
-  ChevronDown,
-} from 'lucide-react';
+} from "lucide-react";
+import { clearAuthSession } from "../routes/ProtectedRoute";
 
 const menuItems = [
-  { id: 'dashboard', label: 'Dashboard', icon: Home, path: '/dashboard' },
-  { id: 'stock-in', label: 'Stock In', icon: PlusSquare, path: '/stock-in' },
-  { id: 'stock-out', label: 'Stock Out', icon: MinusSquare, path: '/stock-out' },
-  { id: 'inventory', label: 'Inventory', icon: Package, path: '/inventory' },
-  { id: 'suppliers', label: 'Suppliers', icon: Truck, path: '/suppliers' },
-  { id: 'customers', label: 'Customers', icon: Users, path: '/customers' },
-  { id: 'expenses', label: 'Expenses', icon: Wallet, path: '/expenses' },
-  { id: 'profit-loss', label: 'Profit & Loss', icon: BarChart3, path: '/profit-loss' },
-  { id: 'reports', label: 'Reports', icon: FileText, path: '/reports' },
-  { id: 'settings', label: 'Users & Settings', icon: Settings, path: '/settings' },
+  { id: "dashboard", label: "Dashboard", icon: Home, path: "/dashboard" },
+  { id: "stock-in", label: "Stock In", icon: PlusSquare, path: "/stock-in" },
+  { id: "stock-out", label: "Stock Out", icon: MinusSquare, path: "/stock-out" },
+  { id: "inventory", label: "Inventory", icon: Package, path: "/inventory" },
+  { id: "suppliers", label: "Suppliers", icon: Truck, path: "/suppliers" },
+  { id: "customers", label: "Customers", icon: Users, path: "/customers" },
+  { id: "expenses", label: "Expenses", icon: Wallet, path: "/expenses" },
+  { id: "profit-loss", label: "Profit & Loss", icon: BarChart3, path: "/profit-loss" },
+  { id: "reports", label: "Reports", icon: FileText, path: "/reports" },
+  { id: "settings", label: "Users & Settings", icon: Settings, path: "/settings" },
 ];
 
 export default function Sidebar({ activeTab, setActiveTab }) {
@@ -39,12 +39,12 @@ export default function Sidebar({ activeTab, setActiveTab }) {
   };
 
   const handleLogout = () => {
-    navigate('/login');
+    clearAuthSession();
+    navigate("/login", { replace: true });
   };
 
   return (
     <aside className="w-64 min-h-screen bg-[#073b1d] text-white flex flex-col justify-between relative overflow-hidden shrink-0">
-      {/* Top Logo & Menu */}
       <div className="p-5 relative z-10">
         <div className="flex items-center gap-3 mb-7">
           <div className="w-11 h-11 rounded-full bg-[#12552b] flex items-center justify-center text-2xl shadow-md">
@@ -70,7 +70,7 @@ export default function Sidebar({ activeTab, setActiveTab }) {
                 type="button"
                 onClick={() => handleSelect(item)}
                 className={`w-full flex items-center gap-3.5 px-3.5 py-2.5 rounded-xl text-sm font-normal tracking-[0.06em] leading-relaxed text-white transition-all cursor-pointer ${
-                  isActive ? 'bg-[#22c55e] shadow-md' : 'hover:bg-white/10'
+                  isActive ? "bg-[#22c55e] shadow-md" : "hover:bg-white/10"
                 }`}
               >
                 <Icon className="w-4 h-4 shrink-0 text-white" strokeWidth={1.8} />
@@ -83,7 +83,6 @@ export default function Sidebar({ activeTab, setActiveTab }) {
         </nav>
       </div>
 
-     {/* Bottom Logout */}
       <div className="p-5 pt-2 relative z-10 bg-gradient-to-t from-[#052914] via-[#073b1d]/95 to-transparent">
         <button
           type="button"
