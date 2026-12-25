@@ -2,7 +2,6 @@
 import axios from 'axios';
 
 const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL ||
   'https://fresh-stock-management-system-api.vercel.app/api';
 
 const api = axios.create({
