@@ -2,10 +2,18 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import axios from 'axios';
 import Sidebar from '../../components/Sidebar';
 import Topbar from '../../components/Topbar';
-import { Plus, ChevronDown, RefreshCw } from 'lucide-react';
+import {
+  TrendingUp,
+  Box,
+  Wallet,
+  Calendar,
+  ChevronDown,
+  RefreshCw,
+} from 'lucide-react';
 
 const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL || import.meta.env.VITE_API_BASE_URL || 'https://fresh-stock-management-system-api.vercel.app/api';
+  import.meta.env.VITE_API_BASE_URL ||
+  'https://fresh-stock-management-system-api.vercel.app/api';
 
 const apiClient = axios.create({
   baseURL: API_BASE_URL,
@@ -51,6 +59,21 @@ function isWithinPeriod(dateStr, period, refDateStr) {
 
   return true;
 }
+
+const MONTH_LABELS = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
 
 export default function ProfitLoss() {
   const [activeTab, setActiveTab] = useState('profit-loss');
@@ -110,7 +133,7 @@ export default function ProfitLoss() {
     fetchProfitLossData();
   }, [fetchProfitLossData]);
 
-  const { totalSales, totalExpenses, netProfit, points } = useMemo(() => {
+  const { totalRevenue, totalExpenses, netProfit, points } = useMemo(() => {
     const allDates = [
       ...stockOutList.map(extractDateKey),
       ...expensesList.map(extractDateKey),
@@ -140,21 +163,43 @@ export default function ProfitLoss() {
     );
 
     // All-time wuxuu si toos ah u adeegsanayaa live calculation-ka backend-ka
-    const finalSales =
+    const finalRevenue =
       period === 'all-time' ? liveSummary.totalRevenue : salesFromRows;
     const finalExpenses =
       period === 'all-time' ? liveSummary.totalExpenses : expensesFromRows;
     const finalNet =
       period === 'all-time'
         ? liveSummary.netProfit
-        : finalSales - finalExpenses;
+        : finalRevenue - finalExpenses;
 
-    // Build chart points grouped by date
+    // Build Profit Trend series grouped by Month (or Date for this-week)
     const bucketMap = new Map();
 
+    const getBucketKey = (dateStr) => {
+      if (!dateStr) return 'Current';
+      if (period === 'this-week') return dateStr;
+      const d = new Date(`${dateStr}T00:00:00`);
+      if (Number.isNaN(d.getTime())) return dateStr;
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    };
+
+    const getBucketLabel = (key) => {
+      if (period === 'this-week' || key === 'Current') return key;
+      const parts = key.split('-');
+      const monthIdx = Number(parts[1]) - 1;
+      return MONTH_LABELS[monthIdx] || key;
+    };
+
     filteredSales.forEach((row) => {
-      const key = extractDateKey(row) || 'Unknown';
-      const current = bucketMap.get(key) || { label: key, sales: 0, expenses: 0 };
+      const dateStr = extractDateKey(row);
+      const key = getBucketKey(dateStr);
+      const current = bucketMap.get(key) || {
+        key,
+        label: getBucketLabel(key),
+        sales: 0,
+        expenses: 0,
+        profit: 0,
+      };
       const amt = Number(
         row.totalAmount ??
           (Number(row.quantity) || 0) * (Number(row.unitPrice) || 0)
@@ -164,43 +209,54 @@ export default function ProfitLoss() {
     });
 
     filteredExpenses.forEach((row) => {
-      const key = extractDateKey(row) || 'Unknown';
-      const current = bucketMap.get(key) || { label: key, sales: 0, expenses: 0 };
+      const dateStr = extractDateKey(row);
+      const key = getBucketKey(dateStr);
+      const current = bucketMap.get(key) || {
+        key,
+        label: getBucketLabel(key),
+        sales: 0,
+        expenses: 0,
+        profit: 0,
+      };
       current.expenses += Number(row.amount) || 0;
       bucketMap.set(key, current);
     });
 
-    const series = Array.from(bucketMap.values()).sort((a, b) =>
-      a.label.localeCompare(b.label)
-    );
+    const series = Array.from(bucketMap.values())
+      .sort((a, b) => a.key.localeCompare(b.key))
+      .map((item) => ({
+        ...item,
+        profit: item.sales - item.expenses,
+      }));
 
     return {
-      totalSales: finalSales,
+      totalRevenue: finalRevenue,
       totalExpenses: finalExpenses,
       netProfit: finalNet,
       points: series,
     };
   }, [stockOutList, expensesList, liveSummary, period]);
 
-  // SVG chart coordinate math
-  const width = 760;
-  const height = 250;
-  const padLeft = 48;
-  const padRight = 24;
-  const padTop = 22;
-  const padBottom = 38;
+  // SVG Profit Trend chart math
+  const width = 620;
+  const height = 240;
+  const padLeft = 52;
+  const padRight = 22;
+  const padTop = 20;
+  const padBottom = 34;
   const plotW = width - padLeft - padRight;
   const plotH = height - padTop - padBottom;
 
-  const maxY = useMemo(() => {
-    const highest = Math.max(
-      100,
-      ...points.map((p) => Math.max(p.sales, p.expenses)),
-      totalSales,
-      totalExpenses
-    );
-    return Math.ceil(highest / 100) * 100;
-  }, [points, totalSales, totalExpenses]);
+  const { minY, maxY } = useMemo(() => {
+    const vals = points.map((p) => p.profit);
+    const highest = Math.max(250, ...vals, totalRevenue, 0);
+    const lowest = Math.min(0, ...vals);
+    const roundedMax = Math.ceil(highest / 250) * 250;
+    const roundedMin = Math.floor(lowest / 250) * 250;
+    return { minY: roundedMin, maxY: roundedMax };
+  }, [points, totalRevenue]);
+
+  const spanY = Math.max(maxY - minY, 250);
 
   const coords = useMemo(() => {
     return points.map((pt, idx) => {
@@ -208,33 +264,40 @@ export default function ProfitLoss() {
         points.length === 1
           ? padLeft + plotW / 2
           : padLeft + (idx / (points.length - 1)) * plotW;
-      const ySales = padTop + plotH - (pt.sales / maxY) * plotH;
-      const yExpenses = padTop + plotH - (pt.expenses / maxY) * plotH;
-      return { ...pt, x, ySales, yExpenses };
+      const y = padTop + plotH - ((pt.profit - minY) / spanY) * plotH;
+      return { ...pt, x, y };
     });
-  }, [points, maxY, plotW, plotH]);
+  }, [points, minY, spanY, plotW, plotH]);
 
-  const salesLine = coords.map((c) => `${c.x},${c.ySales}`).join(' ');
-  const expensesLine = coords.map((c) => `${c.x},${c.yExpenses}`).join(' ');
+  const trendLine = coords.map((c) => `${c.x},${c.y}`).join(' ');
+  const baselineY = padTop + plotH - ((0 - minY) / spanY) * plotH;
 
-  const salesArea =
+  const trendArea =
     coords.length > 0
-      ? `M ${coords[0].x} ${padTop + plotH} ` +
-        coords.map((c) => `L ${c.x} ${c.ySales}`).join(' ') +
-        ` L ${coords[coords.length - 1].x} ${padTop + plotH} Z`
-      : '';
-
-  const expensesArea =
-    coords.length > 0
-      ? `M ${coords[0].x} ${padTop + plotH} ` +
-        coords.map((c) => `L ${c.x} ${c.yExpenses}`).join(' ') +
-        ` L ${coords[coords.length - 1].x} ${padTop + plotH} Z`
+      ? `M ${coords[0].x} ${baselineY} ` +
+        coords.map((c) => `L ${c.x} ${c.y}`).join(' ') +
+        ` L ${coords[coords.length - 1].x} ${baselineY} Z`
       : '';
 
   const yTicks = useMemo(() => {
-    const step = maxY / 4;
-    return [0, step, step * 2, step * 3, maxY].map((v) => Math.round(v));
-  }, [maxY]);
+    const ticks = [];
+    for (let v = minY; v <= maxY; v += 250) {
+      ticks.push(v);
+    }
+    if (ticks.length > 7) {
+      const step = Math.ceil((maxY - minY) / 5);
+      const compact = [];
+      for (let v = minY; v <= maxY; v += step) compact.push(v);
+      return compact;
+    }
+    return ticks;
+  }, [minY, maxY]);
+
+  const formatMoney = (val) =>
+    `${val < 0 ? '-' : ''}$${Math.abs(Number(val) || 0).toLocaleString('en-US', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`;
 
   return (
     <div className="min-h-screen flex items-stretch bg-[#f4f7f5] relative">
@@ -246,42 +309,39 @@ export default function ProfitLoss() {
       />
 
       {/* MAIN CONTENT */}
-      <div className="flex-1 bg-white p-5 md:p-7 overflow-y-auto">
+      <div className="flex-1 bg-[#f8faf9] p-5 md:p-8 overflow-y-auto">
         <Topbar setSidebarOpen={setSidebarOpen} />
 
-        {/* Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6">
-          <div className="flex items-center gap-3.5">
-            <div className="w-11 h-11 rounded-full bg-[#16a34a] text-white flex items-center justify-center shadow-sm shrink-0">
-              <Plus className="w-6 h-6" strokeWidth={2.6} />
-            </div>
-            <div>
-              <h2 className="text-2xl font-extrabold text-[#072916] leading-tight">
-                Profit &amp; Loss
-              </h2>
-              <p className="text-xs sm:text-sm text-gray-500">
-                Live business performance from database
-              </p>
-            </div>
+        {/* Header (Sida Sawirka) */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+          <div>
+            <h1 className="text-3xl font-extrabold text-[#0f172a] tracking-tight leading-tight">
+              Profit &amp; Loss
+            </h1>
+            <p className="text-sm text-gray-500 mt-1">
+              View your business profit and loss statement.
+            </p>
           </div>
 
-          {/* Period Filter & Refresh */}
           <div className="flex items-center gap-2.5 self-start sm:self-auto">
             <button
               type="button"
               onClick={fetchProfitLossData}
               disabled={loading}
-              className="inline-flex items-center gap-2 border border-gray-200 hover:bg-gray-50 text-gray-700 font-semibold text-sm px-3.5 py-2.5 rounded-xl transition cursor-pointer disabled:opacity-60"
+              className="inline-flex items-center gap-2 bg-white border border-gray-200 hover:bg-gray-50 text-gray-700 font-semibold text-sm px-3.5 py-2.5 rounded-xl transition cursor-pointer disabled:opacity-60"
             >
-              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+              <RefreshCw
+                className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`}
+              />
               <span>Refresh</span>
             </button>
 
             <div className="relative">
+              <Calendar className="w-4 h-4 text-gray-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <select
                 value={period}
                 onChange={(e) => setPeriod(e.target.value)}
-                className="appearance-none bg-white border border-gray-200 hover:border-gray-300 rounded-xl pl-4 pr-10 py-2.5 text-sm font-semibold text-gray-800 shadow-sm outline-none focus:ring-2 focus:ring-[#16a34a]/25 cursor-pointer"
+                className="appearance-none bg-white border border-gray-200 hover:border-gray-300 rounded-xl pl-10 pr-10 py-2.5 text-sm font-semibold text-gray-800 shadow-sm outline-none focus:ring-2 focus:ring-[#16a34a]/25 cursor-pointer"
               >
                 <option value="this-month">This Month</option>
                 <option value="this-week">This Week</option>
@@ -298,196 +358,223 @@ export default function ProfitLoss() {
           </div>
         )}
 
-        {/* 3 KPI Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
-          <div className="bg-[#e8f8ee] border border-[#cdeed9] rounded-2xl p-6 shadow-sm">
-            <p className="text-sm font-bold text-gray-800">Total Sales</p>
-            <p className="text-3xl font-extrabold text-[#072916] mt-2">
-              {loading ? '...' : `$${totalSales.toLocaleString()}`}
-            </p>
+        {/* 3 KPI Cards (Sida Sawirka) */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-5 mb-6">
+          <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 flex items-center gap-4">
+            <div className="w-12 h-12 rounded-xl bg-[#22c55e] text-white flex items-center justify-center shrink-0 shadow-sm">
+              <TrendingUp className="w-6 h-6" strokeWidth={2.2} />
+            </div>
+            <div>
+              <p className="text-xs font-semibold text-gray-500">
+                Total Revenue
+              </p>
+              <p className="text-2xl font-extrabold text-[#0f172a] mt-0.5">
+                {loading ? '...' : formatMoney(totalRevenue)}
+              </p>
+            </div>
           </div>
 
-          <div className="bg-[#eaf3ff] border border-[#d2e5ff] rounded-2xl p-6 shadow-sm">
-            <p className="text-sm font-bold text-gray-800">Total Expenses</p>
-            <p className="text-3xl font-extrabold text-[#072916] mt-2">
-              {loading ? '...' : `$${totalExpenses.toLocaleString()}`}
-            </p>
+          <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 flex items-center gap-4">
+            <div className="w-12 h-12 rounded-xl bg-[#ef4444] text-white flex items-center justify-center shrink-0 shadow-sm">
+              <Box className="w-6 h-6" strokeWidth={2.2} />
+            </div>
+            <div>
+              <p className="text-xs font-semibold text-gray-500">
+                Total Expenses
+              </p>
+              <p className="text-2xl font-extrabold text-[#0f172a] mt-0.5">
+                {loading ? '...' : formatMoney(totalExpenses)}
+              </p>
+            </div>
           </div>
 
-          <div className="bg-[#f3ecff] border border-[#e3d5ff] rounded-2xl p-6 shadow-sm">
-            <p className="text-sm font-bold text-gray-800">Net Profit</p>
-            <p
-              className={`text-3xl font-extrabold mt-2 ${
-                netProfit >= 0 ? 'text-[#072916]' : 'text-[#dc2626]'
-              }`}
-            >
-              {loading
-                ? '...'
-                : `${netProfit < 0 ? '-' : ''}$${Math.abs(netProfit).toLocaleString()}`}
-            </p>
+          <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 flex items-center gap-4">
+            <div className="w-12 h-12 rounded-xl bg-[#16a34a] text-white flex items-center justify-center shrink-0 shadow-sm">
+              <Wallet className="w-6 h-6" strokeWidth={2.2} />
+            </div>
+            <div>
+              <p className="text-xs font-semibold text-gray-500">Net Profit</p>
+              <p
+                className={`text-2xl font-extrabold mt-0.5 ${
+                  netProfit >= 0 ? 'text-[#0f172a]' : 'text-[#dc2626]'
+                }`}
+              >
+                {loading ? '...' : formatMoney(netProfit)}
+              </p>
+            </div>
           </div>
         </div>
 
-        {/* Chart Card */}
-        <div className="bg-white rounded-2xl border border-gray-200/90 shadow-sm p-5 md:p-6">
-          {/* Legend */}
-          <div className="flex items-center justify-center gap-6 mb-4 text-sm font-bold text-gray-800">
-            <span className="inline-flex items-center gap-2">
-              <span className="w-3 h-3 rounded-full bg-[#16a34a]" />
-              Sales
-            </span>
-            <span className="inline-flex items-center gap-2">
-              <span className="w-3 h-3 rounded-full bg-[#3b82f6]" />
-              Expenses
-            </span>
-          </div>
+        {/* Bottom Section: Profit Trend (8 cols) + Summary (4 cols) */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+          {/* Profit Trend Card */}
+          <div className="lg:col-span-8 bg-white rounded-2xl border border-gray-100 shadow-sm p-5 md:p-6">
+            <h2 className="text-lg font-extrabold text-[#0f172a] mb-4">
+              Profit Trend
+            </h2>
 
-          {loading ? (
-            <div className="py-16 text-center text-sm text-gray-500">
-              Soo raraya chart-ka database-ka...
-            </div>
-          ) : points.length === 0 ? (
-            <div className="py-16 text-center text-sm text-gray-500">
-              Xog chart ah looma helin muddadan la doortay.
-            </div>
-          ) : (
-            <div className="w-full overflow-x-auto">
-              <svg
-                viewBox={`0 0 ${width} ${height}`}
-                className="w-full min-w-[520px] h-auto select-none"
-                role="img"
-                aria-label="Sales vs Expenses chart"
-              >
-                <defs>
-                  <linearGradient id="salesGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#16a34a" stopOpacity="0.22" />
-                    <stop offset="100%" stopColor="#16a34a" stopOpacity="0.02" />
-                  </linearGradient>
-                  <linearGradient id="expensesGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#3b82f6" stopOpacity="0.18" />
-                    <stop offset="100%" stopColor="#3b82f6" stopOpacity="0.01" />
-                  </linearGradient>
-                </defs>
+            {loading ? (
+              <div className="py-16 text-center text-sm text-gray-500">
+                Soo raraya chart-ka database-ka...
+              </div>
+            ) : points.length === 0 ? (
+              <div className="py-16 text-center text-sm text-gray-500">
+                Xog chart ah looma helin muddadan la doortay.
+              </div>
+            ) : (
+              <div className="w-full overflow-x-auto">
+                <svg
+                  viewBox={`0 0 ${width} ${height}`}
+                  className="w-full min-w-[480px] h-auto select-none"
+                  role="img"
+                  aria-label="Profit trend chart"
+                >
+                  <defs>
+                    <linearGradient id="profitAreaGrad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="#16a34a" stopOpacity="0.22" />
+                      <stop offset="100%" stopColor="#16a34a" stopOpacity="0.02" />
+                    </linearGradient>
+                  </defs>
 
-                {/* Horizontal Grid Lines & Y Labels */}
-                {yTicks.map((tick) => {
-                  const y = padTop + plotH - (tick / maxY) * plotH;
-                  return (
-                    <g key={tick}>
-                      <line
-                        x1={padLeft}
-                        y1={y}
-                        x2={width - padRight}
-                        y2={y}
-                        stroke="#e5e7eb"
-                        strokeDasharray="4 4"
+                  {/* Horizontal Grid Lines & Y Labels */}
+                  {yTicks.map((tick) => {
+                    const y = padTop + plotH - ((tick - minY) / spanY) * plotH;
+                    return (
+                      <g key={tick}>
+                        <line
+                          x1={padLeft}
+                          y1={y}
+                          x2={width - padRight}
+                          y2={y}
+                          stroke="#edf2f7"
+                        />
+                        <text
+                          x={padLeft - 10}
+                          y={y + 4}
+                          textAnchor="end"
+                          className="fill-gray-500 text-[11px] font-medium"
+                        >
+                          {tick.toLocaleString()}
+                        </text>
+                      </g>
+                    );
+                  })}
+
+                  {/* Area under Profit Trend */}
+                  {trendArea && (
+                    <path d={trendArea} fill="url(#profitAreaGrad)" />
+                  )}
+
+                  {/* Line */}
+                  <polyline
+                    fill="none"
+                    stroke="#16a34a"
+                    strokeWidth="2.8"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    points={trendLine}
+                  />
+
+                  {/* Points & X Labels */}
+                  {coords.map((c, idx) => (
+                    <g
+                      key={c.key}
+                      onMouseEnter={() => setHoveredIdx(idx)}
+                      onMouseLeave={() => setHoveredIdx(null)}
+                      className="cursor-pointer"
+                    >
+                      <circle
+                        cx={c.x}
+                        cy={c.y}
+                        r={hoveredIdx === idx ? 6 : 4}
+                        fill="#16a34a"
+                        stroke="#ffffff"
+                        strokeWidth="2"
                       />
                       <text
-                        x={padLeft - 10}
-                        y={y + 4}
-                        textAnchor="end"
-                        className="fill-gray-500 text-[12px] font-medium"
+                        x={c.x}
+                        y={height - 8}
+                        textAnchor="middle"
+                        className="fill-gray-600 text-[11px] font-semibold"
                       >
-                        {tick === 0 ? '0' : `${Math.round(tick / 1000 * 10) / 10}k`}
+                        {c.label}
                       </text>
                     </g>
-                  );
-                })}
+                  ))}
 
-                {/* Areas */}
-                {expensesArea && (
-                  <path d={expensesArea} fill="url(#expensesGrad)" />
-                )}
-                {salesArea && <path d={salesArea} fill="url(#salesGrad)" />}
+                  {/* Tooltip */}
+                  {hoveredIdx !== null && coords[hoveredIdx] && (
+                    <g
+                      transform={`translate(${Math.min(
+                        Math.max(coords[hoveredIdx].x - 82, padLeft),
+                        width - padRight - 164
+                      )}, ${padTop})`}
+                    >
+                      <rect
+                        width="164"
+                        height="48"
+                        rx="10"
+                        fill="#072916"
+                        opacity="0.95"
+                      />
+                      <text
+                        x="12"
+                        y="19"
+                        className="fill-white text-[11px] font-bold"
+                      >
+                        {coords[hoveredIdx].label}
+                      </text>
+                      <text
+                        x="12"
+                        y="36"
+                        className="fill-[#86efac] text-[11px] font-semibold"
+                      >
+                        Profit: {formatMoney(coords[hoveredIdx].profit)}
+                      </text>
+                    </g>
+                  )}
+                </svg>
+              </div>
+            )}
+          </div>
 
-                {/* Lines */}
-                <polyline
-                  fill="none"
-                  stroke="#3b82f6"
-                  strokeWidth="3"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  points={expensesLine}
-                />
-                <polyline
-                  fill="none"
-                  stroke="#16a34a"
-                  strokeWidth="3"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  points={salesLine}
-                />
+          {/* Summary Card */}
+          <div className="lg:col-span-4 bg-white rounded-2xl border border-gray-100 shadow-sm p-5 md:p-6 flex flex-col justify-between">
+            <div>
+              <h2 className="text-lg font-extrabold text-[#0f172a] mb-6">
+                Summary
+              </h2>
 
-                {/* Points & X Labels */}
-                {coords.map((c, idx) => (
-                  <g
-                    key={c.label}
-                    onMouseEnter={() => setHoveredIdx(idx)}
-                    onMouseLeave={() => setHoveredIdx(null)}
-                    className="cursor-pointer"
+              <div className="divide-y divide-gray-100 text-sm">
+                <div className="py-4 flex items-center justify-between">
+                  <span className="font-semibold text-gray-600">Revenue:</span>
+                  <span className="font-extrabold text-[#0f172a]">
+                    {loading ? '...' : formatMoney(totalRevenue)}
+                  </span>
+                </div>
+
+                <div className="py-4 flex items-center justify-between">
+                  <span className="font-semibold text-gray-600">Expenses:</span>
+                  <span className="font-extrabold text-[#0f172a]">
+                    {loading ? '...' : formatMoney(totalExpenses)}
+                  </span>
+                </div>
+
+                <div className="py-4 flex items-center justify-between">
+                  <span className="font-semibold text-gray-600">
+                    Net Profit:
+                  </span>
+                  <span
+                    className={`font-extrabold ${
+                      netProfit >= 0 ? 'text-[#16a34a]' : 'text-[#dc2626]'
+                    }`}
                   >
-                    <circle
-                      cx={c.x}
-                      cy={c.yExpenses}
-                      r={hoveredIdx === idx ? 6 : 4.5}
-                      fill="#3b82f6"
-                      stroke="#ffffff"
-                      strokeWidth="2"
-                    />
-                    <circle
-                      cx={c.x}
-                      cy={c.ySales}
-                      r={hoveredIdx === idx ? 6.5 : 5}
-                      fill="#16a34a"
-                      stroke="#ffffff"
-                      strokeWidth="2"
-                    />
-                    <text
-                      x={c.x}
-                      y={height - 10}
-                      textAnchor="middle"
-                      className="fill-gray-700 text-[12px] font-semibold"
-                    >
-                      {c.label}
-                    </text>
-                  </g>
-                ))}
-
-                {/* Hover Tooltip */}
-                {hoveredIdx !== null && coords[hoveredIdx] && (
-                  <g
-                    transform={`translate(${Math.min(
-                      Math.max(coords[hoveredIdx].x - 75, padLeft),
-                      width - padRight - 150
-                    )}, ${padTop})`}
-                  >
-                    <rect
-                      width="150"
-                      height="52"
-                      rx="10"
-                      fill="#072916"
-                      opacity="0.94"
-                    />
-                    <text
-                      x="12"
-                      y="20"
-                      className="fill-white text-[11px] font-bold"
-                    >
-                      {coords[hoveredIdx].label}
-                    </text>
-                    <text
-                      x="12"
-                      y="38"
-                      className="fill-[#86efac] text-[11px] font-semibold"
-                    >
-                      Sales: ${coords[hoveredIdx].sales.toLocaleString()} · Exp: $
-                      {coords[hoveredIdx].expenses.toLocaleString()}
-                    </text>
-                  </g>
-                )}
-              </svg>
+                    {loading ? '...' : formatMoney(netProfit)}
+                  </span>
+                </div>
+              </div>
             </div>
-          )}
+          </div>
         </div>
       </div>
     </div>

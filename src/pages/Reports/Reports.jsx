@@ -3,22 +3,21 @@ import axios from 'axios';
 import Sidebar from '../../components/Sidebar';
 import Topbar from '../../components/Topbar';
 import {
-  Plus,
+  ShoppingCart,
+  Package,
+  Wallet,
+  TrendingUp,
   Download,
   ChevronDown,
-  TrendingUp,
-  Box,
-  BarChart3,
-  Receipt,
-  UserCheck,
-  BarChart2,
   RefreshCw,
   X,
   Printer,
+  ArrowRight,
 } from 'lucide-react';
 
 const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL || 'https://fresh-stock-management-system-api.vercel.app/api';
+  import.meta.env.VITE_API_BASE_URL ||
+  'https://fresh-stock-management-system-api.vercel.app/api';
 
 const apiClient = axios.create({
   baseURL: API_BASE_URL,
@@ -49,6 +48,7 @@ export default function Reports() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [activeReportId, setActiveReportId] = useState(null);
+  const [printMode, setPrintMode] = useState('overview'); // 'overview' | 'modal'
 
   const [stockInList, setStockInList] = useState([]);
   const [stockOutList, setStockOutList] = useState([]);
@@ -152,6 +152,14 @@ export default function Reports() {
     fetchAllReportsData();
   }, [fetchAllReportsData]);
 
+  const triggerPrint = (mode = 'overview') => {
+    setPrintMode(mode);
+    setMenuOpen(false);
+    setTimeout(() => {
+      window.print();
+    }, 80);
+  };
+
   const reportData = useMemo(() => {
     const totalInQty = stockInList.reduce(
       (s, r) => s + (Number(r.quantity) || 0),
@@ -189,8 +197,9 @@ export default function Reports() {
       sales: {
         id: 'sales',
         title: 'Sales Report',
-        icon: TrendingUp,
-        iconBg: 'bg-[#e8f8ee] text-[#16a34a] border-[#cdeed9]',
+        description: 'View sales by date, customer and items.',
+        icon: ShoppingCart,
+        iconBox: 'bg-[#2563eb] text-white shadow-sm',
         summary: `${stockOutList.length} sales · $${totalSales.toFixed(2)}`,
         headers: ['Date', 'Customer', 'Quantity', 'Unit Price', 'Total'],
         rows: stockOutList.map((r) => {
@@ -209,8 +218,9 @@ export default function Reports() {
       stock: {
         id: 'stock',
         title: 'Stock Report',
-        icon: Box,
-        iconBg: 'bg-[#eaf3ff] text-[#2563eb] border-[#d2e5ff]',
+        description: 'Current stock and inventory details.',
+        icon: Package,
+        iconBox: 'bg-[#16a34a] text-white shadow-sm',
         summary: `In: ${totalInQty} · Out: ${totalOutQty} · Available: ${Math.max(
           totalInQty - totalOutQty,
           0
@@ -230,11 +240,28 @@ export default function Reports() {
           ];
         }),
       },
+      expenses: {
+        id: 'expenses',
+        title: 'Expenses Report',
+        description: 'All business expenses.',
+        icon: Wallet,
+        iconBox: 'bg-[#f59e0b] text-white shadow-sm',
+        summary: `${expensesList.length} items · $${totalExpenses.toFixed(2)}`,
+        headers: ['Date', 'Title', 'Category', 'Status', 'Amount'],
+        rows: expensesList.map((r) => [
+          formatDate(r),
+          r.title || '-',
+          r.category || '-',
+          r.status || 'Paid',
+          `$${Number(r.amount || 0).toFixed(2)}`,
+        ]),
+      },
       profit: {
         id: 'profit',
-        title: 'Profit Report',
-        icon: BarChart3,
-        iconBg: 'bg-[#f3ecff] text-[#7c3aed] border-[#e3d5ff]',
+        title: 'Profit & Loss Report',
+        description: 'Revenue, expenses and net profit.',
+        icon: TrendingUp,
+        iconBox: 'bg-[#7c3aed] text-white shadow-sm',
         summary: `Net Profit: ${netProfit < 0 ? '-' : ''}$${Math.abs(
           netProfit
         ).toFixed(2)}`,
@@ -259,26 +286,12 @@ export default function Reports() {
             : []),
         ],
       },
-      expenses: {
-        id: 'expenses',
-        title: 'Expense Report',
-        icon: Receipt,
-        iconBg: 'bg-[#eef2ff] text-[#4f46e5] border-[#dbe3ff]',
-        summary: `${expensesList.length} items · $${totalExpenses.toFixed(2)}`,
-        headers: ['Date', 'Title', 'Category', 'Status', 'Amount'],
-        rows: expensesList.map((r) => [
-          formatDate(r),
-          r.title || '-',
-          r.category || '-',
-          r.status || 'Paid',
-          `$${Number(r.amount || 0).toFixed(2)}`,
-        ]),
-      },
       customers: {
         id: 'customers',
         title: 'Customer Report',
-        icon: UserCheck,
-        iconBg: 'bg-[#e6f7f5] text-[#0d9488] border-[#c4ece7]',
+        description: 'Customer balances and contact details.',
+        icon: Package,
+        iconBox: 'bg-[#0d9488] text-white shadow-sm',
         summary: `${customersList.length} customers · Due: $${totalDue.toFixed(2)}`,
         headers: ['Full Name', 'Phone', 'Email', 'Address', 'Status'],
         rows: customersList.map((r) => [
@@ -299,11 +312,18 @@ export default function Reports() {
     profitLossList,
   ]);
 
-  const reportItems = [
+  const cardReports = [
     reportData.sales,
     reportData.stock,
-    reportData.profit,
     reportData.expenses,
+    reportData.profit,
+  ];
+
+  const allReports = [
+    reportData.sales,
+    reportData.stock,
+    reportData.expenses,
+    reportData.profit,
     reportData.customers,
   ];
 
@@ -311,7 +331,7 @@ export default function Reports() {
 
   const downloadCSV = (reportKey = 'all') => {
     const selected =
-      reportKey === 'all' ? reportItems : [reportData[reportKey]].filter(Boolean);
+      reportKey === 'all' ? allReports : [reportData[reportKey]].filter(Boolean);
 
     const lines = [];
     selected.forEach((rep) => {
@@ -340,167 +360,210 @@ export default function Reports() {
   };
 
   return (
-    <div className="min-h-screen flex items-stretch bg-[#f4f7f5] relative">
-      <Sidebar
-        activeTab={activeTab}
-        setActiveTab={setActiveTab}
-        sidebarOpen={sidebarOpen}
-        setSidebarOpen={setSidebarOpen}
-      />
+    <div
+      className={`min-h-screen flex items-stretch bg-[#f4f7f5] relative ${
+        activeReport && printMode === 'modal' ? 'print-modal-active' : ''
+      }`}
+    >
+      {/* Print Styles */}
+      <style>{`
+        @media print {
+          @page {
+            size: A4 portrait;
+            margin: 12mm;
+          }
+          body {
+            background: #ffffff !important;
+            -webkit-print-color-adjust: exact;
+            print-color-adjust: exact;
+          }
+          .no-print {
+            display: none !important;
+          }
+          .print-main {
+            background: #ffffff !important;
+            padding: 0 !important;
+            overflow: visible !important;
+          }
+          .print-modal-active .print-overview {
+            display: none !important;
+          }
+          .print-modal-overlay {
+            position: static !important;
+            background: transparent !important;
+            padding: 0 !important;
+          }
+          .print-modal-card {
+            box-shadow: none !important;
+            border: 1px solid #e5e7eb !important;
+            max-width: 100% !important;
+            width: 100% !important;
+          }
+          .print-modal-body {
+            max-height: none !important;
+            overflow: visible !important;
+          }
+        }
+      `}</style>
+
+      {/* Sidebar (hidden on print) */}
+      <div className="no-print flex shrink-0">
+        <Sidebar
+          activeTab={activeTab}
+          setActiveTab={setActiveTab}
+          sidebarOpen={sidebarOpen}
+          setSidebarOpen={setSidebarOpen}
+        />
+      </div>
 
       {/* MAIN CONTENT */}
-      <div className="flex-1 bg-white p-5 md:p-7 overflow-y-auto">
-        <Topbar setSidebarOpen={setSidebarOpen} />
-
-        {/* Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6">
-          <div className="flex items-center gap-3.5">
-            <div className="w-11 h-11 rounded-full bg-[#16a34a] text-white flex items-center justify-center shadow-sm shrink-0">
-              <Plus className="w-6 h-6" strokeWidth={2.6} />
-            </div>
-            <div>
-              <h2 className="text-2xl font-extrabold text-[#072916] leading-tight">
-                Reports
-              </h2>
-              <p className="text-xs sm:text-sm text-gray-500">
-                View and download live reports from database
-              </p>
-            </div>
-          </div>
-
-          {/* Refresh + Download Report Dropdown */}
-          <div className="flex items-center gap-2.5 self-start sm:self-auto">
-            <button
-              type="button"
-              onClick={fetchAllReportsData}
-              disabled={loading}
-              className="inline-flex items-center gap-2 border border-gray-200 hover:bg-gray-50 text-gray-700 font-semibold text-sm px-3.5 py-2.5 rounded-xl transition cursor-pointer disabled:opacity-60"
-            >
-              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
-              <span>Refresh</span>
-            </button>
-
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setMenuOpen((prev) => !prev)}
-                className="inline-flex items-center gap-2 bg-[#d9f5e4] hover:bg-[#c5efd6] text-[#0c5c32] border border-[#b6e6ca] font-semibold text-sm px-4 py-2.5 rounded-xl transition cursor-pointer"
-              >
-                <Download className="w-4 h-4" />
-                <span>Download Report</span>
-                <ChevronDown className="w-4 h-4" />
-              </button>
-
-              {menuOpen && (
-                <div className="absolute right-0 mt-2 w-56 bg-white rounded-xl border border-gray-200 shadow-lg py-1.5 z-30 text-sm">
-                  <button
-                    type="button"
-                    onClick={() => downloadCSV('all')}
-                    className="w-full text-left px-4 py-2.5 hover:bg-gray-50 font-semibold text-gray-900 cursor-pointer"
-                  >
-                    All Reports (CSV)
-                  </button>
-                  {reportItems.map((rep) => (
-                    <button
-                      key={rep.id}
-                      type="button"
-                      onClick={() => downloadCSV(rep.id)}
-                      className="w-full text-left px-4 py-2 hover:bg-gray-50 text-gray-700 cursor-pointer"
-                    >
-                      {rep.title} (CSV)
-                    </button>
-                  ))}
-                  <div className="border-t border-gray-100 my-1" />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      window.print();
-                    }}
-                    className="w-full text-left px-4 py-2 hover:bg-gray-50 text-gray-700 flex items-center gap-2 cursor-pointer"
-                  >
-                    <Printer className="w-4 h-4 text-gray-500" />
-                    <span>Print Page</span>
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
+      <div className="print-main flex-1 bg-[#f8faf9] p-5 md:p-8 overflow-y-auto">
+        <div className="no-print">
+          <Topbar setSidebarOpen={setSidebarOpen} />
         </div>
 
-        {error && (
-          <div className="mb-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 font-medium">
-            {error}
-          </div>
-        )}
+        <div className="print-overview">
+          {/* Header */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-7">
+            <div>
+              <h2 className="text-3xl font-extrabold text-[#0f172a] tracking-tight leading-tight">
+                Reports
+              </h2>
+              <p className="text-sm text-gray-500 mt-1">
+                Generate and view business reports.
+              </p>
+              <p className="hidden print:block text-xs text-gray-500 mt-1">
+                Printed on: {new Date().toLocaleString()}
+              </p>
+            </div>
 
-        {/* Visual + Report List */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-stretch">
-          {/* Left Chart Document Visual */}
-          <div className="lg:col-span-4">
-            <div className="h-full min-h-[280px] rounded-2xl bg-[#f3f8fc] border border-[#dce9f5] p-4 flex items-center justify-center">
-              <div className="relative w-36 h-48 rounded-2xl bg-gradient-to-br from-[#60a5fa] to-[#2563eb] shadow-lg flex flex-col justify-between p-4 text-white">
-                <div className="space-y-2 pt-1.5">
-                  <div className="h-2.5 w-16 rounded-full bg-white/80" />
-                  <div className="h-2.5 w-24 rounded-full bg-white/60" />
-                </div>
+            {/* Refresh + Download Report Dropdown (hidden on print) */}
+            <div className="no-print flex items-center gap-2.5 self-start sm:self-auto">
+              <button
+                type="button"
+                onClick={fetchAllReportsData}
+                disabled={loading}
+                className="inline-flex items-center gap-2 bg-white border border-gray-200 hover:bg-gray-50 text-gray-700 font-semibold text-sm px-3.5 py-2.5 rounded-xl transition cursor-pointer disabled:opacity-60"
+              >
+                <RefreshCw
+                  className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`}
+                />
+                <span>Refresh</span>
+              </button>
 
-                <div className="bg-white/95 rounded-xl p-3 shadow-inner flex items-end justify-between gap-2 h-20">
-                  <div className="w-1/3 h-6 rounded-t-md bg-[#22c55e]" />
-                  <div className="w-1/3 h-11 rounded-t-md bg-[#16a34a]" />
-                  <div className="w-1/3 h-16 rounded-t-md bg-[#15803d]" />
-                </div>
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setMenuOpen((prev) => !prev)}
+                  className="inline-flex items-center gap-2 bg-[#d9f5e4] hover:bg-[#c5efd6] text-[#0c5c32] border border-[#b6e6ca] font-semibold text-sm px-4 py-2.5 rounded-xl transition cursor-pointer"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>Download Report</span>
+                  <ChevronDown className="w-4 h-4" />
+                </button>
 
-                <div className="absolute -bottom-2.5 -right-2.5 w-10 h-10 rounded-full bg-[#16a34a] border-4 border-white flex items-center justify-center shadow-md">
-                  <BarChart2 className="w-4 h-4 text-white" />
-                </div>
+                {menuOpen && (
+                  <div className="absolute right-0 mt-2 w-56 bg-white rounded-xl border border-gray-200 shadow-lg py-1.5 z-30 text-sm">
+                    <button
+                      type="button"
+                      onClick={() => downloadCSV('all')}
+                      className="w-full text-left px-4 py-2.5 hover:bg-gray-50 font-semibold text-gray-900 cursor-pointer"
+                    >
+                      All Reports (CSV)
+                    </button>
+                    {allReports.map((rep) => (
+                      <button
+                        key={rep.id}
+                        type="button"
+                        onClick={() => downloadCSV(rep.id)}
+                        className="w-full text-left px-4 py-2 hover:bg-gray-50 text-gray-700 cursor-pointer"
+                      >
+                        {rep.title} (CSV)
+                      </button>
+                    ))}
+                    <div className="border-t border-gray-100 my-1" />
+                    <button
+                      type="button"
+                      onClick={() => triggerPrint('overview')}
+                      className="w-full text-left px-4 py-2 hover:bg-gray-50 text-gray-700 flex items-center gap-2 cursor-pointer"
+                    >
+                      <Printer className="w-4 h-4 text-gray-500" />
+                      <span>Print Page</span>
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           </div>
 
-          {/* Right 5 Reports List */}
-          <div className="lg:col-span-8">
-            <div className="bg-white rounded-2xl border border-gray-200/90 shadow-sm divide-y divide-gray-100 overflow-hidden">
-              {reportItems.map((rep) => {
-                const Icon = rep.icon;
-                return (
-                  <button
-                    key={rep.id}
-                    type="button"
-                    onClick={() => setActiveReportId(rep.id)}
-                    className="w-full px-5 py-4 flex items-center justify-between gap-4 hover:bg-[#f7fbf8] transition text-left cursor-pointer"
-                  >
-                    <div className="flex items-center gap-3.5">
-                      <div
-                        className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${rep.iconBg}`}
-                      >
-                        <Icon className="w-5 h-5" strokeWidth={2.2} />
-                      </div>
-                      <div>
-                        <p className="text-base font-bold text-[#072916]">
-                          {rep.title}
-                        </p>
-                        <p className="text-xs text-gray-500">
-                          {loading ? 'Soo raraya...' : rep.summary}
-                        </p>
-                      </div>
-                    </div>
-
-                    <span className="text-xs font-semibold text-[#0b7a3e] bg-[#e6f9ed] px-3 py-1.5 rounded-lg shrink-0">
-                      View
-                    </span>
-                  </button>
-                );
-              })}
+          {error && (
+            <div className="no-print mb-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 font-medium">
+              {error}
             </div>
+          )}
+
+          {/* 4 Report Cards Grid */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
+            {cardReports.map((rep) => {
+              const Icon = rep.icon;
+              return (
+                <div
+                  key={rep.id}
+                  onClick={() => {
+                    setPrintMode('modal');
+                    setActiveReportId(rep.id);
+                  }}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      setPrintMode('modal');
+                      setActiveReportId(rep.id);
+                    }
+                  }}
+                  className="bg-white rounded-3xl border border-gray-100 shadow-sm hover:shadow-md hover:-translate-y-0.5 transition-all p-7 flex flex-col items-center text-center justify-between min-h-[260px] cursor-pointer group"
+                >
+                  <div
+                    className={`w-16 h-16 rounded-2xl flex items-center justify-center mb-5 ${rep.iconBox}`}
+                  >
+                    <Icon className="w-8 h-8" strokeWidth={2.2} />
+                  </div>
+
+                  <div>
+                    <h3 className="text-lg font-extrabold text-[#0f172a] mb-2">
+                      {rep.title}
+                    </h3>
+                    <p className="text-sm text-gray-500 leading-relaxed max-w-[210px] mx-auto">
+                      {rep.description}
+                    </p>
+                    <p className="text-xs font-medium text-gray-400 mt-2">
+                      {loading ? 'Soo raraya...' : rep.summary}
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setPrintMode('modal');
+                      setActiveReportId(rep.id);
+                    }}
+                    className="no-print mt-6 inline-flex items-center gap-1.5 text-sm font-bold text-[#16a34a] group-hover:text-[#15803d] cursor-pointer"
+                  >
+                    <span>View Report</span>
+                    <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" />
+                  </button>
+                </div>
+              );
+            })}
           </div>
         </div>
       </div>
 
       {/* Report Preview Modal */}
       {activeReport && (
-        <div className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-gray-200 w-full max-w-2xl overflow-hidden shadow-xl">
+        <div className="print-modal-overlay fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4">
+          <div className="print-modal-card bg-white rounded-2xl border border-gray-200 w-full max-w-2xl overflow-hidden shadow-xl">
             <div className="px-5 py-4 border-b border-gray-100 flex items-center justify-between">
               <div>
                 <h3 className="font-extrabold text-[#072916] text-base">
@@ -508,7 +571,15 @@ export default function Reports() {
                 </h3>
                 <p className="text-xs text-gray-500">{activeReport.summary}</p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="no-print flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => triggerPrint('modal')}
+                  className="inline-flex items-center gap-1.5 border border-gray-200 hover:bg-gray-50 text-gray-700 text-xs font-semibold px-3 py-2 rounded-lg cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>Print</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => downloadCSV(activeReport.id)}
@@ -519,7 +590,10 @@ export default function Reports() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setActiveReportId(null)}
+                  onClick={() => {
+                    setActiveReportId(null);
+                    setPrintMode('overview');
+                  }}
                   className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-600 cursor-pointer"
                 >
                   <X className="w-4 h-4" />
@@ -527,7 +601,7 @@ export default function Reports() {
               </div>
             </div>
 
-            <div className="p-5 max-h-96 overflow-auto">
+            <div className="print-modal-body p-5 max-h-96 overflow-auto">
               {loading ? (
                 <p className="text-sm text-gray-500 text-center py-8">
                   Soo raraya xogta report-ka...

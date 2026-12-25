@@ -134,7 +134,7 @@ export default function Sidebar({ activeTab, setActiveTab }) {
           </div>
           <div className="overflow-hidden">
             <p className="text-[12.5px] font-semibold text-white truncate">
-              Beder School System
+              Avacado Management System
             </p>
             <p className="text-[10px] text-emerald-100/70 truncate">
               Smart Stock. Better Business.

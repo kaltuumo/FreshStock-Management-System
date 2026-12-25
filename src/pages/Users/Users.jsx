@@ -13,10 +13,12 @@ import {
   CheckCircle2,
   X,
   RefreshCw,
+  ShieldCheck,
 } from 'lucide-react';
 
 const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL || 'https://fresh-stock-management-system-api.vercel.app/api';
+  import.meta.env.VITE_API_BASE_URL ||
+  'https://fresh-stock-management-system-api.vercel.app/api';
 
 const apiClient = axios.create({
   baseURL: API_BASE_URL,
@@ -51,6 +53,8 @@ const normalizeRoleForUi = (role) => {
   const val = String(role || 'staff').toLowerCase();
   if (val === 'admin') return 'Admin';
   if (val === 'manager') return 'Manager';
+  if (val === 'sales') return 'Sales';
+  if (val === 'storekeeper') return 'Storekeeper';
   return 'Staff';
 };
 
@@ -67,10 +71,33 @@ const normalizeUser = (u, idx = 0) => ({
   updateTime: u?.updateTime || '',
 });
 
+const rolesData = [
+  {
+    role: 'Admin',
+    description: 'Full access to dashboard, inventory, sales, reports, users and settings.',
+    permissions: ['All Modules', 'Manage Users', 'System Settings', 'View Reports'],
+  },
+  {
+    role: 'Manager',
+    description: 'Manage stock, suppliers, customers, sales, expenses and view reports.',
+    permissions: ['Stock In/Out', 'Sales', 'Expenses', 'View Reports'],
+  },
+  {
+    role: 'Sales',
+    description: 'Create sales invoices, manage customers and check available stock.',
+    permissions: ['Create Sales', 'View Inventory', 'Manage Customers'],
+  },
+  {
+    role: 'Storekeeper',
+    description: 'Handle stock-in, stock-out, inventory tracking and adjustments.',
+    permissions: ['Stock In/Out', 'Inventory', 'Stock Adjustments'],
+  },
+];
+
 export default function Users() {
   const [activeTab, setActiveTab] = useState('users');
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [sectionTab, setSectionTab] = useState('users'); // 'users' | 'settings'
+  const [sectionTab, setSectionTab] = useState('users'); // 'users' | 'roles' | 'settings'
 
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -160,18 +187,53 @@ export default function Users() {
       />
 
       {/* MAIN CONTENT */}
-      <div className="flex-1 bg-white p-5 md:p-7 overflow-y-auto">
+      <div className="flex-1 bg-[#f8faf9] p-5 md:p-8 overflow-y-auto">
         <Topbar setSidebarOpen={setSidebarOpen} />
 
-        {/* Sub Tabs: Users / Settings */}
-        <div className="flex items-center gap-6 border-b border-gray-200 mb-6">
+        {/* Page Header (Sida Sawirka) */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+          <div>
+            <h1 className="text-3xl font-extrabold text-[#0f172a] tracking-tight leading-tight">
+              Users &amp; Settings
+            </h1>
+            <p className="text-sm text-gray-500 mt-1">
+              Manage system users and application settings.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2.5 self-start sm:self-auto">
+            <button
+              type="button"
+              onClick={fetchUsers}
+              disabled={loading}
+              className="inline-flex items-center gap-2 bg-white border border-gray-200 hover:bg-gray-50 text-gray-700 font-semibold text-sm px-3.5 py-2.5 rounded-xl transition cursor-pointer disabled:opacity-60"
+            >
+              <RefreshCw
+                className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`}
+              />
+              <span>Refresh</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsAddOpen(true)}
+              className="inline-flex items-center gap-2 bg-[#16a34a] hover:bg-[#15803d] text-white font-semibold text-sm px-5 py-2.5 rounded-xl shadow-sm transition cursor-pointer"
+            >
+              <Plus className="w-4 h-4" strokeWidth={2.5} />
+              <span>Add User</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Pill Sub Tabs (Sida Sawirka) */}
+        <div className="flex flex-wrap items-center gap-2.5 mb-6">
           <button
             type="button"
             onClick={() => setSectionTab('users')}
-            className={`pb-3 text-base font-bold transition cursor-pointer border-b-2 -mb-[1px] ${
+            className={`px-5 py-2.5 rounded-xl text-sm font-bold transition cursor-pointer ${
               sectionTab === 'users'
-                ? 'text-[#16a34a] border-[#16a34a]'
-                : 'text-gray-700 border-transparent hover:text-gray-900'
+                ? 'bg-[#16a34a] text-white shadow-sm'
+                : 'bg-white text-gray-700 border border-gray-200 hover:bg-gray-50'
             }`}
           >
             Users
@@ -179,14 +241,26 @@ export default function Users() {
 
           <button
             type="button"
-            onClick={() => setSectionTab('settings')}
-            className={`pb-3 text-base font-bold transition cursor-pointer border-b-2 -mb-[1px] ${
-              sectionTab === 'settings'
-                ? 'text-[#16a34a] border-[#16a34a]'
-                : 'text-gray-700 border-transparent hover:text-gray-900'
+            onClick={() => setSectionTab('roles')}
+            className={`px-5 py-2.5 rounded-xl text-sm font-bold transition cursor-pointer ${
+              sectionTab === 'roles'
+                ? 'bg-[#16a34a] text-white shadow-sm'
+                : 'bg-white text-gray-700 border border-gray-200 hover:bg-gray-50'
             }`}
           >
-            Settings
+            Roles &amp; Permissions
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSectionTab('settings')}
+            className={`px-5 py-2.5 rounded-xl text-sm font-bold transition cursor-pointer ${
+              sectionTab === 'settings'
+                ? 'bg-[#16a34a] text-white shadow-sm'
+                : 'bg-white text-gray-700 border border-gray-200 hover:bg-gray-50'
+            }`}
+          >
+            System Settings
           </button>
         </div>
 
@@ -221,198 +295,196 @@ export default function Users() {
           </div>
         )}
 
+        {/* TAB 1: USERS TABLE */}
         {sectionTab === 'users' && (
-          <>
-            {/* Manage System Users Header */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
-              <h2 className="text-xl font-extrabold text-[#072916]">
-                Manage System Users
-              </h2>
-
-              <div className="flex items-center gap-2.5 self-start sm:self-auto">
-                <button
-                  type="button"
-                  onClick={fetchUsers}
-                  disabled={loading}
-                  className="inline-flex items-center gap-2 border border-gray-200 hover:bg-gray-50 text-gray-700 font-semibold text-sm px-3.5 py-2.5 rounded-xl transition cursor-pointer disabled:opacity-60"
-                >
-                  <RefreshCw
-                    className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`}
-                  />
-                  <span>Refresh</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setIsAddOpen(true)}
-                  className="inline-flex items-center gap-2 bg-[#0b7a3e] hover:bg-[#096232] text-white font-semibold text-sm px-5 py-2.5 rounded-xl shadow-sm transition cursor-pointer"
-                >
-                  <Plus className="w-4 h-4" strokeWidth={2.5} />
-                  <span>Add User</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Users Table */}
-            <div className="bg-white rounded-2xl border border-gray-200/90 shadow-sm overflow-hidden mb-8">
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-sm">
-                  <thead>
-                    <tr className="border-b border-gray-200 text-gray-800 font-bold bg-[#fafcfb]">
-                      <th className="py-3.5 px-5 w-14">#</th>
-                      <th className="py-3.5 px-5">Name</th>
-                      <th className="py-3.5 px-5">Email</th>
-                      <th className="py-3.5 px-5">Phone</th>
-                      <th className="py-3.5 px-5">Role</th>
-                      <th className="py-3.5 px-5">Status</th>
-                      <th className="py-3.5 px-5 text-right">Actions</th>
+          <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr className="border-b border-gray-100 text-gray-900 font-bold">
+                    <th className="py-4 px-5 w-14">#</th>
+                    <th className="py-4 px-5">Name</th>
+                    <th className="py-4 px-5">Email</th>
+                    <th className="py-4 px-5">Role</th>
+                    <th className="py-4 px-5">Status</th>
+                    <th className="py-4 px-5 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {loading ? (
+                    <tr>
+                      <td
+                        colSpan={6}
+                        className="py-10 text-center text-gray-500 text-sm"
+                      >
+                        Soo raraya users-ka...
+                      </td>
                     </tr>
-                  </thead>
-                  <tbody>
-                    {loading ? (
-                      <tr>
-                        <td
-                          colSpan={7}
-                          className="py-9 text-center text-gray-500 text-sm"
-                        >
-                          Soo raraya users-ka...
+                  ) : users.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={6}
+                        className="py-10 text-center text-gray-500 text-sm"
+                      >
+                        Weli user lama darin.
+                      </td>
+                    </tr>
+                  ) : (
+                    users.map((user, idx) => (
+                      <tr
+                        key={user.id}
+                        className="hover:bg-gray-50/70 transition-colors"
+                      >
+                        <td className="py-4 px-5 text-gray-700 font-semibold">
+                          {idx + 1}
                         </td>
-                      </tr>
-                    ) : users.length === 0 ? (
-                      <tr>
-                        <td
-                          colSpan={7}
-                          className="py-9 text-center text-gray-500 text-sm"
-                        >
-                          Weli user lama darin.
+                        <td className="py-4 px-5 font-bold text-gray-900">
+                          {user.fullname}
                         </td>
-                      </tr>
-                    ) : (
-                      users.map((user, idx) => (
-                        <tr
-                          key={user.id}
-                          className="border-b border-gray-100 last:border-none hover:bg-gray-50/80"
-                        >
-                          <td className="py-4 px-5 text-gray-700 font-medium">
-                            {idx + 1}
-                          </td>
-                          <td className="py-4 px-5 font-bold text-gray-900">
-                            {user.fullname}
-                          </td>
-                          <td className="py-4 px-5 text-gray-800">
-                            {user.email}
-                          </td>
-                          <td className="py-4 px-5 text-gray-800 whitespace-nowrap">
-                            {user.phone}
-                          </td>
-                          <td className="py-4 px-5 text-gray-800">
-                            {user.role}
-                          </td>
-                          <td className="py-4 px-5">
-                            <span
-                              className={`inline-flex items-center px-3 py-1 rounded-lg text-xs font-bold ${
-                                user.status === 'Active'
-                                  ? 'bg-[#e6f9ed] text-[#15803d]'
-                                  : user.status === 'Suspended'
-                                    ? 'bg-red-50 text-red-700'
-                                    : 'bg-gray-100 text-gray-600'
-                              }`}
+                        <td className="py-4 px-5 text-gray-600">
+                          {user.email}
+                        </td>
+                        <td className="py-4 px-5 text-gray-800 font-medium">
+                          {user.role}
+                        </td>
+                        <td className="py-4 px-5">
+                          <span
+                            className={`inline-flex items-center px-3.5 py-1 rounded-full text-xs font-bold ${
+                              user.status === 'Active'
+                                ? 'bg-[#16a34a] text-white'
+                                : user.status === 'Suspended'
+                                  ? 'bg-[#ef4444] text-white'
+                                  : 'bg-gray-200 text-gray-700'
+                            }`}
+                          >
+                            {user.status}
+                          </span>
+                        </td>
+                        <td className="py-4 px-5">
+                          <div className="flex items-center justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setUpdatingUser(user)}
+                              title="Edit User"
+                              className="w-8 h-8 rounded-lg bg-[#e0edff] hover:bg-[#c7dfff] text-[#2563eb] flex items-center justify-center transition cursor-pointer"
                             >
-                              {user.status}
-                            </span>
-                          </td>
-                          <td className="py-4 px-5">
-                            <div className="flex items-center justify-end gap-2">
-                              <button
-                                type="button"
-                                onClick={() => setUpdatingUser(user)}
-                                title="Edit User"
-                                className="w-9 h-9 rounded-lg bg-[#2563eb] hover:bg-[#1d4ed8] text-white flex items-center justify-center shadow-sm transition cursor-pointer"
-                              >
-                                <SquarePen className="w-4 h-4" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setDeletingUser(user)}
-                                title="Delete User"
-                                className="w-9 h-9 rounded-lg bg-[#dc2626] hover:bg-[#b91c1c] text-white flex items-center justify-center shadow-sm transition cursor-pointer"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
+                              <SquarePen className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDeletingUser(user)}
+                              title="Delete User"
+                              className="w-8 h-8 rounded-lg bg-[#ef4444] hover:bg-[#dc2626] text-white flex items-center justify-center transition cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
             </div>
-          </>
+          </div>
         )}
 
-        {/* System Settings Section */}
-        <div>
-          <h3 className="text-lg font-extrabold text-[#072916] mb-4">
-            System Settings
-          </h3>
+        {/* TAB 2: ROLES & PERMISSIONS */}
+        {sectionTab === 'roles' && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {rolesData.map((item) => (
+              <div
+                key={item.role}
+                className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5"
+              >
+                <div className="flex items-center gap-3 mb-2">
+                  <div className="w-10 h-10 rounded-xl bg-[#e6f9ed] text-[#16a34a] flex items-center justify-center shrink-0">
+                    <ShieldCheck className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-extrabold text-[#0f172a]">
+                      {item.role}
+                    </h3>
+                    <p className="text-xs text-gray-500">System Role</p>
+                  </div>
+                </div>
+                <p className="text-sm text-gray-600 mb-4">{item.description}</p>
+                <div className="flex flex-wrap gap-2">
+                  {item.permissions.map((perm) => (
+                    <span
+                      key={perm}
+                      className="text-xs font-semibold px-3 py-1 rounded-full bg-[#f1f5f9] text-gray-700"
+                    >
+                      {perm}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
 
-          <form
-            onSubmit={handleSaveSettings}
-            className="bg-white rounded-2xl border border-gray-200/90 shadow-sm p-5 md:p-6 space-y-5"
-          >
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
-              <label className="md:col-span-3 text-sm font-bold text-gray-800">
-                Currency
-              </label>
-              <div className="md:col-span-9">
-                <select
-                  value={settings.currency}
-                  onChange={(e) =>
-                    setSettings((prev) => ({
-                      ...prev,
-                      currency: e.target.value,
-                    }))
-                  }
-                  className="w-full bg-white border border-gray-300 rounded-xl px-4 py-2.5 text-sm font-medium text-gray-900 outline-none focus:ring-2 focus:ring-[#16a34a]/30 focus:border-[#16a34a]"
-                >
-                  <option value="USD ($)">USD ($)</option>
-                  <option value="SOS (Sh.So)">SOS (Sh.So)</option>
-                  <option value="KES (KSh)">KES (KSh)</option>
-                </select>
-              </div>
-            </div>
+        {/* TAB 3: SYSTEM SETTINGS */}
+        {sectionTab === 'settings' && (
+          <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-6">
+            <h3 className="text-lg font-extrabold text-[#072916] mb-5">
+              System Settings
+            </h3>
 
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
-              <label className="md:col-span-3 text-sm font-bold text-gray-800">
-                Business Name
-              </label>
-              <div className="md:col-span-6">
-                <input
-                  type="text"
-                  value={settings.businessName}
-                  onChange={(e) =>
-                    setSettings((prev) => ({
-                      ...prev,
-                      businessName: e.target.value,
-                    }))
-                  }
-                  placeholder="Avocado Business"
-                  className="w-full bg-white border border-gray-300 rounded-xl px-4 py-2.5 text-sm font-medium text-gray-900 outline-none focus:ring-2 focus:ring-[#16a34a]/30 focus:border-[#16a34a]"
-                />
+            <form onSubmit={handleSaveSettings} className="space-y-5">
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
+                <label className="md:col-span-3 text-sm font-bold text-gray-800">
+                  Currency
+                </label>
+                <div className="md:col-span-9">
+                  <select
+                    value={settings.currency}
+                    onChange={(e) =>
+                      setSettings((prev) => ({
+                        ...prev,
+                        currency: e.target.value,
+                      }))
+                    }
+                    className="w-full bg-white border border-gray-300 rounded-xl px-4 py-2.5 text-sm font-medium text-gray-900 outline-none focus:ring-2 focus:ring-[#16a34a]/30 focus:border-[#16a34a]"
+                  >
+                    <option value="USD ($)">USD ($)</option>
+                    <option value="SOS (Sh.So)">SOS (Sh.So)</option>
+                    <option value="KES (KSh)">KES (KSh)</option>
+                  </select>
+                </div>
               </div>
-              <div className="md:col-span-3 flex md:justify-end">
-                <button
-                  type="submit"
-                  className="w-full md:w-auto inline-flex items-center justify-center gap-2 bg-[#0b7a3e] hover:bg-[#096232] text-white font-semibold text-sm px-5 py-2.5 rounded-xl shadow-sm transition cursor-pointer"
-                >
-                  <Save className="w-4 h-4" />
-                  <span>Save Settings</span>
-                </button>
+
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
+                <label className="md:col-span-3 text-sm font-bold text-gray-800">
+                  Business Name
+                </label>
+                <div className="md:col-span-6">
+                  <input
+                    type="text"
+                    value={settings.businessName}
+                    onChange={(e) =>
+                      setSettings((prev) => ({
+                        ...prev,
+                        businessName: e.target.value,
+                      }))
+                    }
+                    placeholder="Avocado Business"
+                    className="w-full bg-white border border-gray-300 rounded-xl px-4 py-2.5 text-sm font-medium text-gray-900 outline-none focus:ring-2 focus:ring-[#16a34a]/30 focus:border-[#16a34a]"
+                  />
+                </div>
+                <div className="md:col-span-3 flex md:justify-end">
+                  <button
+                    type="submit"
+                    className="w-full md:w-auto inline-flex items-center justify-center gap-2 bg-[#16a34a] hover:bg-[#15803d] text-white font-semibold text-sm px-5 py-2.5 rounded-xl shadow-sm transition cursor-pointer"
+                  >
+                    <Save className="w-4 h-4" />
+                    <span>Save Settings</span>
+                  </button>
+                </div>
               </div>
-            </div>
-          </form>
-        </div>
+            </form>
+          </div>
+        )}
       </div>
 
       {/* Add User Modal */}
