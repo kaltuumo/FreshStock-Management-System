@@ -1,4 +1,5 @@
-const BASE_URL = 'http://localhost:7000/api/stockin';
+const BASE_URL =   'https://fresh-stock-management-system-api.vercel.app/api';
+
 
 const request = async (method, path, body) => {
   const res = await fetch(`${BASE_URL}${path}`, {

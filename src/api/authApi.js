@@ -1,7 +1,9 @@
+
 import axios from 'axios';
 
 const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL || 'http://localhost:7000/api';
+  import.meta.env.VITE_API_BASE_URL ||
+  'https://fresh-stock-management-system-api.vercel.app/api';
 
 const api = axios.create({
   baseURL: API_BASE_URL,
@@ -46,7 +48,9 @@ export async function loginWithUsersApi(email, password) {
     });
 
     if (res.data?.success === false) {
-      throw new Error(res.data?.message || 'Email ama password waa khalad.');
+      throw new Error(
+        res.data?.message || 'Email ama password waa khalad.'
+      );
     }
 
     return res.data?.user || res.data?.result || res.data;
