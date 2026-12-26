@@ -2,8 +2,10 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Plus,
   Eye,
-  Download,
   Printer,
+  SquarePen,
+  Trash2,
+  Download,
   X,
   Search,
   ChevronDown,
@@ -14,6 +16,8 @@ import Sidebar from "../../components/Sidebar";
 import { salesApi } from "../../api/salesApi";
 import SalesCard from "./SalesCard";
 import AddSales from "./AddSales";
+import UpdateSale from "./UpdateSale";
+import DeleteSale from "./DeleteSale";
 import SaleDetails from "./SaleDetails";
 
 const csvEscape = (value) => {
@@ -40,6 +44,8 @@ export default function Sales({ activeTab = "sales", setActiveTab }) {
 
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [selectedSale, setSelectedSale] = useState(null);
+  const [updatingSale, setUpdatingSale] = useState(null);
+  const [deletingSale, setDeletingSale] = useState(null);
   const [printSale, setPrintSale] = useState(null);
   const [printMode, setPrintMode] = useState("invoice"); // "invoice" | "all"
 
@@ -447,11 +453,19 @@ export default function Sales({ activeTab = "sales", setActiveTab }) {
                           </button>
                           <button
                             type="button"
-                            title="Download Excel Invoice (.csv)"
-                            onClick={() => handleDownloadInvoice(sale)}
+                            title="Update Sale"
+                            onClick={() => setUpdatingSale(sale)}
                             className="w-7 h-7 rounded-full bg-[#16a34a] hover:bg-[#15803d] text-white shadow-sm ring-2 ring-emerald-500/20 flex items-center justify-center transition cursor-pointer"
                           >
-                            <Download className="w-3.5 h-3.5" strokeWidth={2.3} />
+                            <SquarePen className="w-3.5 h-3.5" strokeWidth={2.3} />
+                          </button>
+                          <button
+                            type="button"
+                            title="Delete Sale"
+                            onClick={() => setDeletingSale(sale)}
+                            className="w-7 h-7 rounded-full bg-[#dc2626] hover:bg-[#b91c1c] text-white flex items-center justify-center transition cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" strokeWidth={2.3} />
                           </button>
                         </div>
                       </td>
@@ -523,6 +537,20 @@ export default function Sales({ activeTab = "sales", setActiveTab }) {
         isOpen={isAddOpen}
         onClose={() => setIsAddOpen(false)}
         onCreated={fetchSales}
+      />
+
+      <UpdateSale
+        isOpen={Boolean(updatingSale)}
+        sale={updatingSale}
+        onClose={() => setUpdatingSale(null)}
+        onUpdated={fetchSales}
+      />
+
+      <DeleteSale
+        isOpen={Boolean(deletingSale)}
+        sale={deletingSale}
+        onClose={() => setDeletingSale(null)}
+        onDeleted={fetchSales}
       />
 
       <SaleDetails
