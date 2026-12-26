@@ -4,12 +4,10 @@ import Topbar from '../../components/Topbar';
 import InventoryCards from './InventoryCards';
 import {
   Printer,
-  Package,
-  Check,
-  AlertTriangle,
   RefreshCw,
 } from 'lucide-react';
-import {getInventorySources} from '../../api/inventoryApi'
+import { getInventorySources } from '../../api/inventoryApi';
+
 const getCustomerLabel = (item) => {
   if (item.customerName) return item.customerName;
   if (typeof item.customer === 'string' && item.customer.trim()) return item.customer;
@@ -45,6 +43,10 @@ export default function Inventory() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [typeFilter, setTypeFilter] = useState('all'); // 'all' | 'in' | 'out'
 
+  // Pagination state
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(8);
+
   const [stockInList, setStockInList] = useState([]);
   const [stockOutList, setStockOutList] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -74,6 +76,10 @@ export default function Inventory() {
   useEffect(() => {
     fetchInventoryData();
   }, [fetchInventoryData]);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [typeFilter, pageSize]);
 
   const { rows, totalStock, availableStock, lowStock } = useMemo(() => {
     const inQty = stockInList.reduce(
@@ -147,6 +153,14 @@ export default function Inventory() {
     };
   }, [stockInList, stockOutList, typeFilter]);
 
+  const totalPages = Math.max(1, Math.ceil(rows.length / pageSize));
+  const safePage = Math.min(currentPage, totalPages);
+  const startIndex = (safePage - 1) * pageSize;
+  const paginatedRows = useMemo(
+    () => rows.slice(startIndex, startIndex + pageSize),
+    [rows, startIndex, pageSize]
+  );
+
   const handlePrint = () => {
     window.print();
   };
@@ -205,11 +219,12 @@ export default function Inventory() {
 
         {/* Image + 3 KPI Cards */}
         <InventoryCards
-  totalStock={totalStock}
-  availableStock={availableStock}
-  lowStock={lowStock}
-  loading={loading}
-/>
+          totalStock={totalStock}
+          availableStock={availableStock}
+          lowStock={lowStock}
+          loading={loading}
+        />
+
         {/* Stock Details Table */}
         <div className="bg-white rounded-2xl border border-gray-200/90 shadow-sm p-5 md:p-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
@@ -217,25 +232,38 @@ export default function Inventory() {
               Stock Details
             </h3>
 
-            <div className="inline-flex rounded-xl border border-gray-200 p-1 bg-gray-50 self-start print:hidden">
-              {[
-                { key: 'all', label: 'All' },
-                { key: 'in', label: 'Stock In' },
-                { key: 'out', label: 'Stock Out' },
-              ].map((tab) => (
-                <button
-                  key={tab.key}
-                  type="button"
-                  onClick={() => setTypeFilter(tab.key)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                    typeFilter === tab.key
-                      ? 'bg-[#0b7a3e] text-white'
-                      : 'text-gray-600 hover:text-gray-900'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center gap-2.5 print:hidden">
+              <div className="inline-flex rounded-xl border border-gray-200 p-1 bg-gray-50 self-start">
+                {[
+                  { key: 'all', label: 'All' },
+                  { key: 'in', label: 'Stock In' },
+                  { key: 'out', label: 'Stock Out' },
+                ].map((tab) => (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    onClick={() => setTypeFilter(tab.key)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                      typeFilter === tab.key
+                        ? 'bg-[#0b7a3e] text-white'
+                        : 'text-gray-600 hover:text-gray-900'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              <select
+                value={pageSize}
+                onChange={(e) => setPageSize(Number(e.target.value))}
+                className="px-3 py-1.5 text-xs font-bold border border-gray-200 rounded-xl bg-white text-gray-700 focus:outline-none focus:ring-2 focus:ring-[#0b7a3e]"
+              >
+                <option value={5}>5 / page</option>
+                <option value={8}>8 / page</option>
+                <option value={15}>15 / page</option>
+                <option value={25}>25 / page</option>
+              </select>
             </div>
           </div>
 
@@ -259,20 +287,20 @@ export default function Inventory() {
                       Soo raraya xogta Stock In iyo Stock Out...
                     </td>
                   </tr>
-                ) : rows.length === 0 ? (
+                ) : paginatedRows.length === 0 ? (
                   <tr>
                     <td colSpan={7} className="py-8 text-center text-gray-500">
                       Weli xog Stock In ama Stock Out ah kuma jirto database-ka.
                     </td>
                   </tr>
                 ) : (
-                  rows.map((row, idx) => (
+                  paginatedRows.map((row, idx) => (
                     <tr
                       key={row.id}
                       className="border-b border-gray-100 last:border-none hover:bg-gray-50/70"
                     >
                       <td className="py-3.5 px-4 text-gray-700 font-medium">
-                        {idx + 1}
+                        {startIndex + idx + 1}
                       </td>
                       <td className="py-3.5 px-4 text-gray-800">{row.date}</td>
                       <td className="py-3.5 px-4">
@@ -311,6 +339,59 @@ export default function Inventory() {
               </tbody>
             </table>
           </div>
+
+          {/* Pagination Footer */}
+          {!loading && rows.length > 0 && (
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-4 mt-4 border-t border-gray-100 text-xs text-gray-600 print:hidden">
+              <p>
+                Show{' '}
+                <span className="font-bold text-gray-900">
+                  {startIndex + 1}–{Math.min(startIndex + pageSize, rows.length)}
+                </span>{' '}
+                of{' '}
+                <span className="font-bold text-gray-900">{rows.length}</span>
+              </p>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={safePage <= 1}
+                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                  className="px-3 py-1.5 rounded-lg border border-gray-200 bg-white font-semibold text-gray-700 hover:bg-gray-100 disabled:opacity-50 cursor-pointer"
+                >
+                  Prev
+                </button>
+
+                {Array.from({ length: totalPages }, (_, i) => i + 1).map(
+                  (pageNum) => (
+                    <button
+                      key={pageNum}
+                      type="button"
+                      onClick={() => setCurrentPage(pageNum)}
+                      className={`w-8 h-8 rounded-lg font-bold transition cursor-pointer ${
+                        safePage === pageNum
+                          ? 'bg-[#0b7a3e] text-white'
+                          : 'bg-white border border-gray-200 text-gray-700 hover:bg-gray-100'
+                      }`}
+                    >
+                      {pageNum}
+                    </button>
+                  )
+                )}
+
+                <button
+                  type="button"
+                  disabled={safePage >= totalPages}
+                  onClick={() =>
+                    setCurrentPage((p) => Math.min(totalPages, p + 1))
+                  }
+                  className="px-3 py-1.5 rounded-lg border border-gray-200 bg-white font-semibold text-gray-700 hover:bg-gray-100 disabled:opacity-50 cursor-pointer"
+                >
+                  Next
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

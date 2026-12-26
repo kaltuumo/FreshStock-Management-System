@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Sidebar from '../../components/Sidebar';
 import Topbar from '../../components/Topbar';
 import AddExpenses from './AddExpenses';
@@ -32,6 +32,10 @@ export default function Expenses() {
   const [activeTab, setActiveTab] = useState('expenses');
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
+  // Pagination state for Expenses History table
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(8);
+
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [updatingExpense, setUpdatingExpense] = useState(null);
   const [deletingExpense, setDeletingExpense] = useState(null);
@@ -62,6 +66,10 @@ export default function Expenses() {
     fetchExpenses();
   }, [fetchExpenses]);
 
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [pageSize]);
+
   const showSuccessToast = (message) => {
     setToast(message);
     setTimeout(() => setToast(''), 3500);
@@ -70,6 +78,7 @@ export default function Expenses() {
   const handleSaveFromForm = (savedDoc) => {
     if (savedDoc && (savedDoc._id || savedDoc.id)) {
       setExpenses((prev) => [savedDoc, ...prev]);
+      setCurrentPage(1);
     } else {
       fetchExpenses();
     }
@@ -81,6 +90,7 @@ export default function Expenses() {
   const handleSaveFromModal = (savedDoc) => {
     if (savedDoc && (savedDoc._id || savedDoc.id)) {
       setExpenses((prev) => [savedDoc, ...prev]);
+      setCurrentPage(1);
     } else {
       fetchExpenses();
     }
@@ -114,6 +124,14 @@ export default function Expenses() {
   const totalExpenses = expenses.reduce(
     (sum, item) => sum + (parseFloat(item.amount) || 0),
     0
+  );
+
+  const totalPages = Math.max(1, Math.ceil(expenses.length / pageSize));
+  const safePage = Math.min(currentPage, totalPages);
+  const startIndex = (safePage - 1) * pageSize;
+  const paginatedExpenses = useMemo(
+    () => expenses.slice(startIndex, startIndex + pageSize),
+    [expenses, startIndex, pageSize]
   );
 
   return (
@@ -199,13 +217,25 @@ export default function Expenses() {
 
         {/* Saved Expenses Table */}
         <div className="bg-white rounded-2xl border border-gray-200/90 shadow-sm p-5 md:p-6">
-          <div className="flex items-center justify-between gap-3 mb-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
             <h3 className="text-base font-extrabold text-[#072916]">
               Expenses History
             </h3>
-            <span className="text-sm font-extrabold text-[#0b6b3a] bg-[#e6f9ed] border border-[#b7e9ca] px-3.5 py-1.5 rounded-xl">
-              Total: ${totalExpenses.toFixed(2)}
-            </span>
+            <div className="flex items-center gap-2.5">
+              <select
+                value={pageSize}
+                onChange={(e) => setPageSize(Number(e.target.value))}
+                className="px-3 py-1.5 text-xs font-bold border border-gray-200 rounded-xl bg-white text-gray-700 focus:outline-none focus:ring-2 focus:ring-[#0b7a3e]"
+              >
+                <option value={5}>5 / page</option>
+                <option value={8}>8 / page</option>
+                <option value={15}>15 / page</option>
+                <option value={25}>25 / page</option>
+              </select>
+              <span className="text-sm font-extrabold text-[#0b6b3a] bg-[#e6f9ed] border border-[#b7e9ca] px-3.5 py-1.5 rounded-xl">
+                Total: ${totalExpenses.toFixed(2)}
+              </span>
+            </div>
           </div>
 
           <div className="overflow-x-auto">
@@ -233,7 +263,7 @@ export default function Expenses() {
                       Soo raraya expenses-ka database-ka...
                     </td>
                   </tr>
-                ) : expenses.length === 0 ? (
+                ) : paginatedExpenses.length === 0 ? (
                   <tr>
                     <td
                       colSpan={9}
@@ -243,7 +273,7 @@ export default function Expenses() {
                     </td>
                   </tr>
                 ) : (
-                  expenses.map((item, idx) => {
+                  paginatedExpenses.map((item, idx) => {
                     const id = item._id || item.id;
                     const dateLabel =
                       item.createdDate ||
@@ -252,11 +282,11 @@ export default function Expenses() {
 
                     return (
                       <tr
-                        key={id || idx}
+                        key={id || startIndex + idx}
                         className="border-b border-gray-100 last:border-none hover:bg-gray-50/70"
                       >
                         <td className="py-3 px-4 text-gray-700 font-medium">
-                          {idx + 1}
+                          {startIndex + idx + 1}
                         </td>
                         <td className="py-3 px-4 text-gray-800">{dateLabel}</td>
                         <td className="py-3 px-4 font-bold text-gray-900">
@@ -314,6 +344,61 @@ export default function Expenses() {
               </tbody>
             </table>
           </div>
+
+          {/* Pagination Footer */}
+          {!loading && expenses.length > 0 && (
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-4 mt-4 border-t border-gray-100 text-xs text-gray-600">
+              <p>
+                Show{' '}
+                <span className="font-bold text-gray-900">
+                  {startIndex + 1}–{Math.min(startIndex + pageSize, expenses.length)}
+                </span>{' '}
+                of{' '}
+                <span className="font-bold text-gray-900">
+                  {expenses.length}
+                </span>
+              </p>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={safePage <= 1}
+                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                  className="px-3 py-1.5 rounded-lg border border-gray-200 bg-white font-semibold text-gray-700 hover:bg-gray-100 disabled:opacity-50 cursor-pointer"
+                >
+                  Prev
+                </button>
+
+                {Array.from({ length: totalPages }, (_, i) => i + 1).map(
+                  (pageNum) => (
+                    <button
+                      key={pageNum}
+                      type="button"
+                      onClick={() => setCurrentPage(pageNum)}
+                      className={`w-8 h-8 rounded-lg font-bold transition cursor-pointer ${
+                        safePage === pageNum
+                          ? 'bg-[#0b7a3e] text-white'
+                          : 'bg-white border border-gray-200 text-gray-700 hover:bg-gray-100'
+                      }`}
+                    >
+                      {pageNum}
+                    </button>
+                  )
+                )}
+
+                <button
+                  type="button"
+                  disabled={safePage >= totalPages}
+                  onClick={() =>
+                    setCurrentPage((p) => Math.min(totalPages, p + 1))
+                  }
+                  className="px-3 py-1.5 rounded-lg border border-gray-200 bg-white font-semibold text-gray-700 hover:bg-gray-100 disabled:opacity-50 cursor-pointer"
+                >
+                  Next
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import axios from 'axios';
 import Sidebar from '../../components/Sidebar';
 import Topbar from '../../components/Topbar';
@@ -99,6 +99,10 @@ export default function Users() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sectionTab, setSectionTab] = useState('users'); // 'users' | 'roles' | 'settings'
 
+  // Pagination state for Users table
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(8);
+
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
@@ -167,6 +171,18 @@ export default function Users() {
     fetchUsers();
   }, [fetchUsers]);
 
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [sectionTab, pageSize]);
+
+  const totalPages = Math.max(1, Math.ceil(users.length / pageSize));
+  const safePage = Math.min(currentPage, totalPages);
+  const startIndex = (safePage - 1) * pageSize;
+  const paginatedUsers = useMemo(
+    () => users.slice(startIndex, startIndex + pageSize),
+    [users, startIndex, pageSize]
+  );
+
   const handleSaveSettings = (e) => {
     e.preventDefault();
     try {
@@ -190,7 +206,7 @@ export default function Users() {
       <div className="flex-1 bg-[#f8faf9] p-5 md:p-8 overflow-y-auto">
         <Topbar setSidebarOpen={setSidebarOpen} />
 
-        {/* Page Header (Sida Sawirka) */}
+        {/* Page Header */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
           <div>
             <h1 className="text-3xl font-extrabold text-[#0f172a] tracking-tight leading-tight">
@@ -225,43 +241,58 @@ export default function Users() {
           </div>
         </div>
 
-        {/* Pill Sub Tabs (Sida Sawirka) */}
-        <div className="flex flex-wrap items-center gap-2.5 mb-6">
-          <button
-            type="button"
-            onClick={() => setSectionTab('users')}
-            className={`px-5 py-2.5 rounded-xl text-sm font-bold transition cursor-pointer ${
-              sectionTab === 'users'
-                ? 'bg-[#16a34a] text-white shadow-sm'
-                : 'bg-white text-gray-700 border border-gray-200 hover:bg-gray-50'
-            }`}
-          >
-            Users
-          </button>
+        {/* Pill Sub Tabs */}
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setSectionTab('users')}
+              className={`px-5 py-2.5 rounded-xl text-sm font-bold transition cursor-pointer ${
+                sectionTab === 'users'
+                  ? 'bg-[#16a34a] text-white shadow-sm'
+                  : 'bg-white text-gray-700 border border-gray-200 hover:bg-gray-50'
+              }`}
+            >
+              Users
+            </button>
 
-          <button
-            type="button"
-            onClick={() => setSectionTab('roles')}
-            className={`px-5 py-2.5 rounded-xl text-sm font-bold transition cursor-pointer ${
-              sectionTab === 'roles'
-                ? 'bg-[#16a34a] text-white shadow-sm'
-                : 'bg-white text-gray-700 border border-gray-200 hover:bg-gray-50'
-            }`}
-          >
-            Roles &amp; Permissions
-          </button>
+            <button
+              type="button"
+              onClick={() => setSectionTab('roles')}
+              className={`px-5 py-2.5 rounded-xl text-sm font-bold transition cursor-pointer ${
+                sectionTab === 'roles'
+                  ? 'bg-[#16a34a] text-white shadow-sm'
+                  : 'bg-white text-gray-700 border border-gray-200 hover:bg-gray-50'
+              }`}
+            >
+              Roles &amp; Permissions
+            </button>
 
-          <button
-            type="button"
-            onClick={() => setSectionTab('settings')}
-            className={`px-5 py-2.5 rounded-xl text-sm font-bold transition cursor-pointer ${
-              sectionTab === 'settings'
-                ? 'bg-[#16a34a] text-white shadow-sm'
-                : 'bg-white text-gray-700 border border-gray-200 hover:bg-gray-50'
-            }`}
-          >
-            System Settings
-          </button>
+            <button
+              type="button"
+              onClick={() => setSectionTab('settings')}
+              className={`px-5 py-2.5 rounded-xl text-sm font-bold transition cursor-pointer ${
+                sectionTab === 'settings'
+                  ? 'bg-[#16a34a] text-white shadow-sm'
+                  : 'bg-white text-gray-700 border border-gray-200 hover:bg-gray-50'
+              }`}
+            >
+              System Settings
+            </button>
+          </div>
+
+          {sectionTab === 'users' && (
+            <select
+              value={pageSize}
+              onChange={(e) => setPageSize(Number(e.target.value))}
+              className="px-3 py-2 text-xs font-bold border border-gray-200 rounded-xl bg-white text-gray-700 focus:outline-none focus:ring-2 focus:ring-[#16a34a]"
+            >
+              <option value={5}>5 / page</option>
+              <option value={8}>8 / page</option>
+              <option value={15}>15 / page</option>
+              <option value={25}>25 / page</option>
+            </select>
+          )}
         </div>
 
         {/* Toast */}
@@ -320,7 +351,7 @@ export default function Users() {
                         Soo raraya users-ka...
                       </td>
                     </tr>
-                  ) : users.length === 0 ? (
+                  ) : paginatedUsers.length === 0 ? (
                     <tr>
                       <td
                         colSpan={6}
@@ -330,13 +361,13 @@ export default function Users() {
                       </td>
                     </tr>
                   ) : (
-                    users.map((user, idx) => (
+                    paginatedUsers.map((user, idx) => (
                       <tr
                         key={user.id}
                         className="hover:bg-gray-50/70 transition-colors"
                       >
                         <td className="py-4 px-5 text-gray-700 font-semibold">
-                          {idx + 1}
+                          {startIndex + idx + 1}
                         </td>
                         <td className="py-4 px-5 font-bold text-gray-900">
                           {user.fullname}
@@ -386,6 +417,58 @@ export default function Users() {
                 </tbody>
               </table>
             </div>
+
+            {!loading && users.length > 0 && (
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 px-5 py-4 border-t border-gray-100 bg-gray-50/50 text-xs text-gray-600">
+                <p>
+                  Show{' '}
+                  <span className="font-bold text-gray-900">
+                    {startIndex + 1}–{Math.min(startIndex + pageSize, users.length)}
+                  </span>{' '}
+                  of{' '}
+                  <span className="font-bold text-gray-900">{users.length}</span>
+                </p>
+
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={safePage <= 1}
+                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    className="px-3 py-1.5 rounded-lg border border-gray-200 bg-white font-semibold text-gray-700 hover:bg-gray-100 disabled:opacity-50 cursor-pointer"
+                  >
+                    Prev
+                  </button>
+
+                  {Array.from({ length: totalPages }, (_, i) => i + 1).map(
+                    (pageNum) => (
+                      <button
+                        key={pageNum}
+                        type="button"
+                        onClick={() => setCurrentPage(pageNum)}
+                        className={`w-8 h-8 rounded-lg font-bold transition cursor-pointer ${
+                          safePage === pageNum
+                            ? 'bg-[#16a34a] text-white'
+                            : 'bg-white border border-gray-200 text-gray-700 hover:bg-gray-100'
+                        }`}
+                      >
+                        {pageNum}
+                      </button>
+                    )
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={safePage >= totalPages}
+                    onClick={() =>
+                      setCurrentPage((p) => Math.min(totalPages, p + 1))
+                    }
+                    className="px-3 py-1.5 rounded-lg border border-gray-200 bg-white font-semibold text-gray-700 hover:bg-gray-100 disabled:opacity-50 cursor-pointer"
+                  >
+                    Next
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
 

@@ -1,12 +1,14 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Sidebar from '../../components/Sidebar';
 import Topbar from '../../components/Topbar';
 import AddCustomers from './AddCustomers';
 import UpdateCustomer from './UpdateCustomer';
 import DeleteCustomer from './DeleteCustomer';
+import CustomerDetails from './CustomerDetails';
 import {
   Users,
   Plus,
+  Eye,
   SquarePen,
   Trash2,
   RefreshCw,
@@ -17,11 +19,16 @@ export default function Customers() {
   const [activeTab, setActiveTab] = useState('customers');
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
+  // Pagination state
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(8);
+
   const [customers, setCustomers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
   const [isAddOpen, setIsAddOpen] = useState(false);
+  const [viewingCustomer, setViewingCustomer] = useState(null);
   const [updatingCustomer, setUpdatingCustomer] = useState(null);
   const [deletingCustomer, setDeletingCustomer] = useState(null);
 
@@ -46,12 +53,17 @@ export default function Customers() {
     fetchCustomers();
   }, [fetchCustomers]);
 
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [pageSize]);
+
   const handleCreated = (savedDoc) => {
     if (!savedDoc) {
       fetchCustomers();
       return;
     }
     setCustomers((prev) => [savedDoc, ...prev]);
+    setCurrentPage(1);
     setIsAddOpen(false);
   };
 
@@ -73,6 +85,14 @@ export default function Customers() {
       prev.filter((item) => (item._id || item.id) !== deletedId)
     );
   };
+
+  const totalPages = Math.max(1, Math.ceil(customers.length / pageSize));
+  const safePage = Math.min(currentPage, totalPages);
+  const startIndex = (safePage - 1) * pageSize;
+  const paginatedCustomers = useMemo(
+    () => customers.slice(startIndex, startIndex + pageSize),
+    [customers, startIndex, pageSize]
+  );
 
   return (
     <div className="min-h-screen flex items-stretch bg-[#f4f7f5] relative">
@@ -103,7 +123,18 @@ export default function Customers() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 self-start sm:self-auto">
+          <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
+            <select
+              value={pageSize}
+              onChange={(e) => setPageSize(Number(e.target.value))}
+              className="px-3 py-2.5 text-xs font-bold border border-gray-300 rounded-xl bg-white text-gray-700 focus:outline-none focus:ring-2 focus:ring-[#0b7a3e]"
+            >
+              <option value={5}>5 / page</option>
+              <option value={8}>8 / page</option>
+              <option value={15}>15 / page</option>
+              <option value={25}>25 / page</option>
+            </select>
+
             <button
               type="button"
               onClick={fetchCustomers}
@@ -156,7 +187,7 @@ export default function Customers() {
                       Soo raraya customers-ka database-ka...
                     </td>
                   </tr>
-                ) : customers.length === 0 ? (
+                ) : paginatedCustomers.length === 0 ? (
                   <tr>
                     <td
                       colSpan={7}
@@ -166,16 +197,16 @@ export default function Customers() {
                     </td>
                   </tr>
                 ) : (
-                  customers.map((customer, index) => {
+                  paginatedCustomers.map((customer, index) => {
                     const id = customer._id || customer.id;
 
                     return (
                       <tr
-                        key={id || index}
+                        key={id || startIndex + index}
                         className="border-b border-gray-100 last:border-none hover:bg-gray-50/80 transition"
                       >
                         <td className="py-4 px-5 text-gray-700 font-medium">
-                          {index + 1}
+                          {startIndex + index + 1}
                         </td>
                         <td className="py-4 px-5 font-bold text-gray-900">
                           {customer.fullname || customer.name || '-'}
@@ -204,6 +235,14 @@ export default function Customers() {
                           <div className="flex items-center justify-end gap-2">
                             <button
                               type="button"
+                              onClick={() => setViewingCustomer(customer)}
+                              title="View Customer Details"
+                              className="w-9 h-9 rounded-lg bg-[#0b7a3e] hover:bg-[#096232] text-white flex items-center justify-center shadow-sm transition cursor-pointer"
+                            >
+                              <Eye className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => setUpdatingCustomer(customer)}
                               title="Update Customer"
                               className="w-9 h-9 rounded-lg bg-[#2563eb] hover:bg-[#1d4ed8] text-white flex items-center justify-center shadow-sm transition cursor-pointer"
@@ -227,8 +266,78 @@ export default function Customers() {
               </tbody>
             </table>
           </div>
+
+          {/* Pagination Footer */}
+          {!loading && customers.length > 0 && (
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 px-5 py-4 border-t border-gray-100 bg-[#fafcfb] text-xs text-gray-600">
+              <p>
+                Show{' '}
+                <span className="font-bold text-gray-900">
+                  {startIndex + 1}–{Math.min(startIndex + pageSize, customers.length)}
+                </span>{' '}
+                of{' '}
+                <span className="font-bold text-gray-900">
+                  {customers.length}
+                </span>
+              </p>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={safePage <= 1}
+                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                  className="px-3 py-1.5 rounded-lg border border-gray-200 bg-white font-semibold text-gray-700 hover:bg-gray-100 disabled:opacity-50 cursor-pointer"
+                >
+                  Prev
+                </button>
+
+                {Array.from({ length: totalPages }, (_, i) => i + 1).map(
+                  (pageNum) => (
+                    <button
+                      key={pageNum}
+                      type="button"
+                      onClick={() => setCurrentPage(pageNum)}
+                      className={`w-8 h-8 rounded-lg font-bold transition cursor-pointer ${
+                        safePage === pageNum
+                          ? 'bg-[#0b7a3e] text-white'
+                          : 'bg-white border border-gray-200 text-gray-700 hover:bg-gray-100'
+                      }`}
+                    >
+                      {pageNum}
+                    </button>
+                  )
+                )}
+
+                <button
+                  type="button"
+                  disabled={safePage >= totalPages}
+                  onClick={() =>
+                    setCurrentPage((p) => Math.min(totalPages, p + 1))
+                  }
+                  className="px-3 py-1.5 rounded-lg border border-gray-200 bg-white font-semibold text-gray-700 hover:bg-gray-100 disabled:opacity-50 cursor-pointer"
+                >
+                  Next
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </div>
+
+      {/* Customer Details Modal */}
+      <CustomerDetails
+        isOpen={Boolean(viewingCustomer)}
+        customer={viewingCustomer}
+        onClose={() => setViewingCustomer(null)}
+        onEdit={(item) => {
+          setViewingCustomer(null);
+          setUpdatingCustomer(item);
+        }}
+        onDelete={(item) => {
+          setViewingCustomer(null);
+          setDeletingCustomer(item);
+        }}
+      />
 
       {/* Add Customer Modal */}
       <AddCustomers
