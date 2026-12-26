@@ -31,6 +31,58 @@ apiClient.interceptors.request.use((config) => {
   return config;
 });
 
+const toSafeNumber = (val, fallback = 0) => {
+  if (typeof val === 'number') return Number.isFinite(val) ? val : fallback;
+  if (typeof val === 'string') {
+    const cleaned = val.replace(/[^0-9.-]/g, '').trim();
+    const num = Number(cleaned);
+    return Number.isFinite(num) ? num : fallback;
+  }
+  return fallback;
+};
+
+const extractList = (payload, keys = []) => {
+  if (Array.isArray(payload)) return payload;
+  if (!payload || typeof payload !== 'object') return [];
+  for (const key of keys) {
+    if (Array.isArray(payload[key])) return payload[key];
+    if (Array.isArray(payload?.data?.[key])) return payload.data[key];
+  }
+  if (Array.isArray(payload.data)) return payload.data;
+  if (Array.isArray(payload?.data?.data)) return payload.data.data;
+  if (Array.isArray(payload.result)) return payload.result;
+  return [];
+};
+
+const getSaleAmount = (item) => {
+  const direct =
+    item?.amount ??
+    item?.totalAmount ??
+    item?.totalCost ??
+    item?.amountPaid ??
+    item?.total;
+
+  if (direct !== undefined && direct !== null && direct !== '') {
+    return toSafeNumber(direct, 0);
+  }
+
+  const qty = toSafeNumber(item?.quantity ?? item?.qty ?? 0, 0);
+  const unitPrice = toSafeNumber(item?.unitPrice ?? item?.price ?? 0, 0);
+  return qty * unitPrice;
+};
+
+const getExpenseAmount = (item) =>
+  toSafeNumber(
+    item?.amount ??
+      item?.total ??
+      item?.totalAmount ??
+      item?.cost ??
+      item?.price ??
+      item?.value ??
+      0,
+    0
+  );
+
 function extractDateKey(item) {
   const raw =
     item?.createdDate ||
@@ -81,15 +133,9 @@ export default function ProfitLoss() {
   const [period, setPeriod] = useState('this-month');
   const [hoveredIdx, setHoveredIdx] = useState(null);
 
-  const [liveSummary, setLiveSummary] = useState({
-    totalRevenue: 0,
-    totalCostOfGoods: 0,
-    grossProfit: 0,
-    totalExpenses: 0,
-    netProfit: 0,
-  });
-  const [stockOutList, setStockOutList] = useState([]);
+  const [salesList, setSalesList] = useState([]);
   const [expensesList, setExpensesList] = useState([]);
+  const [apiSalesTotal, setApiSalesTotal] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -97,32 +143,30 @@ export default function ProfitLoss() {
     setLoading(true);
     setError('');
     try {
-      const [liveRes, stockOutRes, expensesRes] = await Promise.all([
-        apiClient.get('/profitloss/calculate-live'),
-        apiClient.get('/stockout/all-stockout'),
+      const [salesRes, expensesRes] = await Promise.all([
+        apiClient.get('/sales/all-sales'),
         apiClient.get('/expenses/all-expenses'),
       ]);
 
-      const liveData = liveRes.data?.data || {};
-      setLiveSummary({
-        totalRevenue: Number(liveData.totalRevenue) || 0,
-        totalCostOfGoods: Number(liveData.totalCostOfGoods) || 0,
-        grossProfit: Number(liveData.grossProfit) || 0,
-        totalExpenses: Number(liveData.totalExpenses) || 0,
-        netProfit: Number(liveData.netProfit) || 0,
-      });
+      const salesPayload = salesRes.data;
+      const validSales = extractList(salesPayload, ['sales', 'history']).filter(
+        (row) => String(row?.status || '').toLowerCase() !== 'cancelled'
+      );
 
-      setStockOutList(
-        Array.isArray(stockOutRes.data?.data) ? stockOutRes.data.data : []
+      const expensesRows = extractList(expensesRes.data, ['expenses']);
+
+      const statsTotalSales = salesPayload?.stats?.totalSales;
+      setApiSalesTotal(
+        statsTotalSales !== undefined ? toSafeNumber(statsTotalSales, 0) : null
       );
-      setExpensesList(
-        Array.isArray(expensesRes.data?.data) ? expensesRes.data.data : []
-      );
+
+      setSalesList(validSales);
+      setExpensesList(expensesRows);
     } catch (err) {
       setError(
         err?.response?.data?.message ||
           err?.message ||
-          'Waa la waayay xogta Profit & Loss ee database-ka.'
+          'Waa la waayay xogta Sales ama Expenses ee database-ka.'
       );
     } finally {
       setLoading(false);
@@ -135,13 +179,14 @@ export default function ProfitLoss() {
 
   const { totalRevenue, totalExpenses, netProfit, points } = useMemo(() => {
     const allDates = [
-      ...stockOutList.map(extractDateKey),
+      ...salesList.map(extractDateKey),
       ...expensesList.map(extractDateKey),
     ].filter(Boolean);
+
     const latestDate =
       allDates.sort().reverse()[0] || new Date().toISOString().slice(0, 10);
 
-    const filteredSales = stockOutList.filter((item) =>
+    const filteredSales = salesList.filter((item) =>
       isWithinPeriod(extractDateKey(item), period, latestDate)
     );
     const filteredExpenses = expensesList.filter((item) =>
@@ -149,30 +194,21 @@ export default function ProfitLoss() {
     );
 
     const salesFromRows = filteredSales.reduce(
-      (sum, row) =>
-        sum +
-        Number(
-          row.totalAmount ??
-            (Number(row.quantity) || 0) * (Number(row.unitPrice) || 0)
-        ),
+      (sum, row) => sum + getSaleAmount(row),
       0
     );
     const expensesFromRows = filteredExpenses.reduce(
-      (sum, row) => sum + (Number(row.amount) || 0),
+      (sum, row) => sum + getExpenseAmount(row),
       0
     );
 
-    // All-time wuxuu si toos ah u adeegsanayaa live calculation-ka backend-ka
     const finalRevenue =
-      period === 'all-time' ? liveSummary.totalRevenue : salesFromRows;
-    const finalExpenses =
-      period === 'all-time' ? liveSummary.totalExpenses : expensesFromRows;
-    const finalNet =
-      period === 'all-time'
-        ? liveSummary.netProfit
-        : finalRevenue - finalExpenses;
+      period === 'all-time' && apiSalesTotal !== null
+        ? apiSalesTotal
+        : salesFromRows;
+    const finalExpenses = expensesFromRows;
+    const finalNet = finalRevenue - finalExpenses;
 
-    // Build Profit Trend series grouped by Month (or Date for this-week)
     const bucketMap = new Map();
 
     const getBucketKey = (dateStr) => {
@@ -200,11 +236,7 @@ export default function ProfitLoss() {
         expenses: 0,
         profit: 0,
       };
-      const amt = Number(
-        row.totalAmount ??
-          (Number(row.quantity) || 0) * (Number(row.unitPrice) || 0)
-      );
-      current.sales += amt;
+      current.sales += getSaleAmount(row);
       bucketMap.set(key, current);
     });
 
@@ -218,7 +250,7 @@ export default function ProfitLoss() {
         expenses: 0,
         profit: 0,
       };
-      current.expenses += Number(row.amount) || 0;
+      current.expenses += getExpenseAmount(row);
       bucketMap.set(key, current);
     });
 
@@ -235,7 +267,7 @@ export default function ProfitLoss() {
       netProfit: finalNet,
       points: series,
     };
-  }, [stockOutList, expensesList, liveSummary, period]);
+  }, [salesList, expensesList, apiSalesTotal, period]);
 
   // SVG Profit Trend chart math
   const width = 620;
@@ -250,11 +282,11 @@ export default function ProfitLoss() {
   const { minY, maxY } = useMemo(() => {
     const vals = points.map((p) => p.profit);
     const highest = Math.max(250, ...vals, totalRevenue, 0);
-    const lowest = Math.min(0, ...vals);
+    const lowest = Math.min(0, ...vals, netProfit);
     const roundedMax = Math.ceil(highest / 250) * 250;
     const roundedMin = Math.floor(lowest / 250) * 250;
     return { minY: roundedMin, maxY: roundedMax };
-  }, [points, totalRevenue]);
+  }, [points, totalRevenue, netProfit]);
 
   const spanY = Math.max(maxY - minY, 250);
 
@@ -312,7 +344,7 @@ export default function ProfitLoss() {
       <div className="flex-1 bg-[#f8faf9] p-5 md:p-8 overflow-y-auto">
         <Topbar setSidebarOpen={setSidebarOpen} />
 
-        {/* Header (Sida Sawirka) */}
+        {/* Header */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
           <div>
             <h1 className="text-3xl font-extrabold text-[#0f172a] tracking-tight leading-tight">
@@ -358,7 +390,7 @@ export default function ProfitLoss() {
           </div>
         )}
 
-        {/* 3 KPI Cards (Sida Sawirka) */}
+        {/* 3 KPI Cards */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-5 mb-6">
           <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 flex items-center gap-4">
             <div className="w-12 h-12 rounded-xl bg-[#22c55e] text-white flex items-center justify-center shrink-0 shadow-sm">
@@ -366,7 +398,7 @@ export default function ProfitLoss() {
             </div>
             <div>
               <p className="text-xs font-semibold text-gray-500">
-                Total Revenue
+                Total Revenue (Sales)
               </p>
               <p className="text-2xl font-extrabold text-[#0f172a] mt-0.5">
                 {loading ? '...' : formatMoney(totalRevenue)}
@@ -407,7 +439,6 @@ export default function ProfitLoss() {
 
         {/* Bottom Section: Profit Trend (8 cols) + Summary (4 cols) */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-          {/* Profit Trend Card */}
           <div className="lg:col-span-8 bg-white rounded-2xl border border-gray-100 shadow-sm p-5 md:p-6">
             <h2 className="text-lg font-extrabold text-[#0f172a] mb-4">
               Profit Trend
@@ -436,7 +467,6 @@ export default function ProfitLoss() {
                     </linearGradient>
                   </defs>
 
-                  {/* Horizontal Grid Lines & Y Labels */}
                   {yTicks.map((tick) => {
                     const y = padTop + plotH - ((tick - minY) / spanY) * plotH;
                     return (
@@ -460,12 +490,10 @@ export default function ProfitLoss() {
                     );
                   })}
 
-                  {/* Area under Profit Trend */}
                   {trendArea && (
                     <path d={trendArea} fill="url(#profitAreaGrad)" />
                   )}
 
-                  {/* Line */}
                   <polyline
                     fill="none"
                     stroke="#16a34a"
@@ -475,7 +503,6 @@ export default function ProfitLoss() {
                     points={trendLine}
                   />
 
-                  {/* Points & X Labels */}
                   {coords.map((c, idx) => (
                     <g
                       key={c.key}
@@ -502,7 +529,6 @@ export default function ProfitLoss() {
                     </g>
                   ))}
 
-                  {/* Tooltip */}
                   {hoveredIdx !== null && coords[hoveredIdx] && (
                     <g
                       transform={`translate(${Math.min(
@@ -538,7 +564,6 @@ export default function ProfitLoss() {
             )}
           </div>
 
-          {/* Summary Card */}
           <div className="lg:col-span-4 bg-white rounded-2xl border border-gray-100 shadow-sm p-5 md:p-6 flex flex-col justify-between">
             <div>
               <h2 className="text-lg font-extrabold text-[#0f172a] mb-6">
@@ -547,7 +572,9 @@ export default function ProfitLoss() {
 
               <div className="divide-y divide-gray-100 text-sm">
                 <div className="py-4 flex items-center justify-between">
-                  <span className="font-semibold text-gray-600">Revenue:</span>
+                  <span className="font-semibold text-gray-600">
+                    Revenue (Sales):
+                  </span>
                   <span className="font-extrabold text-[#0f172a]">
                     {loading ? '...' : formatMoney(totalRevenue)}
                   </span>

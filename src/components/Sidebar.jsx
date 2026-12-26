@@ -4,8 +4,7 @@ import {
   Home,
   PlusSquare,
   MinusSquare,
-  Package,
-  ShoppingCart,
+  PackageMinus,
   Layers,
   Truck,
   Users,
@@ -27,6 +26,7 @@ const menuGroups = [
     items: [
       { id: "dashboard", label: "Dashboard", icon: Home, path: "/dashboard" },
       { id: "stock-in", label: "Stock In", icon: PlusSquare, path: "/stock-in" },
+      { id: "stock-out", label: "Stock Out", icon: PackageMinus, path: "/stock-out" },
       { id: "sales", label: "Sales", icon: MinusSquare, path: "/sales" },
       { id: "categories", label: "Categories", icon: Layers, path: "/categories" },
     ],

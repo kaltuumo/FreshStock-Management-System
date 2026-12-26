@@ -2,6 +2,9 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Sidebar from '../../components/Sidebar';
 import Topbar from '../../components/Topbar';
 import SalesHistoryModal from './SalesHistoryModal';
+import UpdateSalesModal from './UpdateSalesModal';
+import DeleteSalesModal from './DeleteSalesModal';
+import { getSales, createSale } from '../../api/salesApi';
 import {
   Plus,
   History,
@@ -10,13 +13,24 @@ import {
   RotateCcw,
   CheckCircle2,
   X,
+  RefreshCw,
+  Search,
+  Boxes,
+  DollarSign,
+  PackageMinus,
+  Pencil,
+  Trash2,
 } from 'lucide-react';
 
 const initialForm = {
   customer: '',
   quantity: '50',
   unitPrice: '1.00',
-  date: '2026-12-22',
+  paymentStatus: 'Paid',
+  amountPaid: '',
+  method: 'Cash',
+  items: 'Avocado Stock',
+  date: '2026-12-26',
   remarks: 'Sold in market',
 };
 
@@ -29,11 +43,58 @@ const customersList = [
 
 const STORAGE_KEY = 'freshstock_sales_history_v1';
 
+const toNum = (v, fb = 0) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fb;
+};
+
+const fmtMoney = (v) =>
+  `$${toNum(v, 0).toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+
+const normalizeSaleRow = (row) => {
+  const total = toNum(row.amount ?? row.totalAmount, 0);
+  const status = row.status || row.paymentStatus || 'Paid';
+  const paid =
+    row.amountPaid !== undefined && row.amountPaid !== null
+      ? toNum(row.amountPaid, 0)
+      : status === 'Pending'
+        ? 0
+        : total;
+  const remaining =
+    row.remaining !== undefined && row.remaining !== null
+      ? toNum(row.remaining, 0)
+      : Math.max(0, total - paid);
+
+  return {
+    ...row,
+    id: row._id || row.id,
+    _id: row._id || row.id,
+    invoice: row.invoice || '',
+    customer: row.customer || 'Walk-in Customer',
+    itemName: row.items || row.itemName || 'Avocado Stock',
+    itemCode: row.itemCode || row.invoice || 'AVO-01',
+    quantity: toNum(row.quantity, 0),
+    unitPrice: toNum(row.unitPrice, 0),
+    amount: total,
+    totalAmount: total,
+    amountPaid: paid,
+    remaining,
+    paymentStatus: status,
+    status,
+    method: row.method || 'Cash',
+    date: row.date || row.createdDate || '',
+    remarks: row.note ?? row.remarks ?? '',
+  };
+};
+
 const loadLocalSales = () => {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     const parsed = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? parsed : [];
+    return Array.isArray(parsed) ? parsed.map(normalizeSaleRow) : [];
   } catch {
     return [];
   }
@@ -45,9 +106,14 @@ export default function Sales() {
 
   const [form, setForm] = useState(initialForm);
   const [history, setHistory] = useState(() => loadLocalSales());
+  const [apiStats, setApiStats] = useState(null);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editTarget, setEditTarget] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [search, setSearch] = useState('');
   const [savedToast, setSavedToast] = useState('');
   const [errorToast, setErrorToast] = useState('');
 
@@ -56,6 +122,48 @@ export default function Sales() {
     const price = parseFloat(form.unitPrice) || 0;
     return (qty * price).toFixed(2);
   }, [form.quantity, form.unitPrice]);
+
+  const computedAmountPaid = useMemo(() => {
+    const total = toNum(totalAmount);
+    if (form.paymentStatus === 'Paid') return total;
+    if (form.paymentStatus === 'Pending') return 0;
+    return Math.max(0, Math.min(total, toNum(form.amountPaid)));
+  }, [form.paymentStatus, form.amountPaid, totalAmount]);
+
+  const stats = useMemo(() => {
+    const totalQuantity = history.reduce((sum, row) => sum + toNum(row.quantity), 0);
+    const computedRevenue = history.reduce(
+      (sum, row) => sum + toNum(row.amount ?? row.totalAmount),
+      0
+    );
+    const totalRevenue =
+      apiStats?.totalSales !== undefined ? toNum(apiStats.totalSales, computedRevenue) : computedRevenue;
+    const totalPaid = history.reduce((sum, row) => {
+      if (row.amountPaid !== undefined && row.amountPaid !== null) {
+        return sum + toNum(row.amountPaid);
+      }
+      if (row.paymentStatus === 'Pending') return sum;
+      return sum + toNum(row.amount ?? row.totalAmount);
+    }, 0);
+    const totalRemaining = Math.max(0, computedRevenue - totalPaid);
+    return {
+      totalQuantity,
+      totalRevenue,
+      totalPaid,
+      totalRemaining,
+      todaySales: apiStats?.todaySales,
+    };
+  }, [history, apiStats]);
+
+  const filteredRows = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return history;
+    return history.filter((r) =>
+      [r.invoice, r.date, r.customer, r.itemName, r.itemCode, r.paymentStatus, r.remarks]
+        .filter(Boolean)
+        .some((val) => String(val).toLowerCase().includes(q))
+    );
+  }, [history, search]);
 
   useEffect(() => {
     try {
@@ -67,12 +175,29 @@ export default function Sales() {
 
   const fetchHistory = useCallback(async () => {
     setLoadingHistory(true);
+    setErrorToast('');
     try {
-      setHistory(loadLocalSales());
+      const res = await getSales();
+      const rawList = Array.isArray(res?.data) ? res.data : [];
+      const normalized = rawList.map(normalizeSaleRow);
+      setHistory(normalized);
+      setApiStats(res?.stats || null);
+    } catch (err) {
+      const fallback = loadLocalSales();
+      setHistory(fallback);
+      setErrorToast(
+        err?.response?.data?.message ||
+          err?.message ||
+          'API-ga Sales waa la waayay; waxaa la isticmaalay local backup.'
+      );
     } finally {
       setLoadingHistory(false);
     }
   }, []);
+
+  useEffect(() => {
+    fetchHistory();
+  }, [fetchHistory]);
 
   const handleChange = (field, value) => {
     setForm((prev) => ({ ...prev, [field]: value }));
@@ -83,7 +208,11 @@ export default function Sales() {
       customer: '',
       quantity: '',
       unitPrice: '',
-      date: '2026-12-22',
+      paymentStatus: 'Paid',
+      amountPaid: '',
+      method: 'Cash',
+      items: 'Avocado Stock',
+      date: '2026-12-26',
       remarks: '',
     });
   };
@@ -104,27 +233,38 @@ export default function Sales() {
     setSubmitting(true);
     setErrorToast('');
     try {
-      const computedTotal = (qty * price).toFixed(2);
-      const newEntry = {
-        id: String(Date.now()),
-        _id: String(Date.now()),
-        itemName: 'Avocado',
-        itemCode: 'AVO-01',
+      const amount = Number((qty * price).toFixed(2));
+      const status = form.paymentStatus || 'Paid';
+      const paid = computedAmountPaid;
+      const remaining = Math.max(0, amount - paid);
+
+      const payload = {
         customer: customerName,
+        customerId: null,
         quantity: qty,
-        unitPrice: price.toFixed(2),
-        totalAmount: computedTotal,
-        paymentStatus: 'Paid',
-        amountPaid: Number(computedTotal),
+        unitPrice: price,
+        amount,
+        amountPaid: paid,
+        remaining,
+        method: form.method || 'Cash',
+        items: form.items || 'Avocado Stock',
+        note: noteText,
+        status,
         date: form.date,
-        remarks: noteText,
       };
 
-      setHistory((prev) => [newEntry, ...prev]);
-      setSavedToast(`Sale recorded: -${qty} avocados ($${computedTotal})`);
+      const res = await createSale(payload);
+      const created = normalizeSaleRow(res?.result || res?.data || { ...payload, id: String(Date.now()) });
+
+      setHistory((prev) => [created, ...prev]);
+      setModalOpen(false);
+      setSavedToast(`Sale recorded: -${qty} avocados ($${amount.toFixed(2)}) — ${status}`);
       setTimeout(() => setSavedToast(''), 3500);
+      await fetchHistory();
     } catch (err) {
-      setErrorToast(err?.message || 'Failed to record sale');
+      setErrorToast(
+        err?.response?.data?.message || err?.message || 'Failed to record sale'
+      );
     } finally {
       setSubmitting(false);
     }
@@ -133,6 +273,29 @@ export default function Sales() {
   const handleOpenHistory = async () => {
     setShowHistory(true);
     await fetchHistory();
+  };
+
+  const handleUpdatedFromModal = async () => {
+    await fetchHistory();
+    setSavedToast('Sale waa la cusbooneysiiyay.');
+    setTimeout(() => setSavedToast(''), 3500);
+  };
+
+  const handleDeletedFromModal = async (deletedRow) => {
+    const targetId = deletedRow?._id || deletedRow?.id;
+    setHistory((prev) => prev.filter((item) => (item._id || item.id) !== targetId));
+    if (editTarget && (editTarget._id || editTarget.id) === targetId) {
+      setEditTarget(null);
+    }
+    setSavedToast('Sale waa la tirtiray.');
+    setTimeout(() => setSavedToast(''), 3500);
+    await fetchHistory();
+  };
+
+  const statusBadge = (status) => {
+    if (status === 'Paid') return 'bg-emerald-100 text-emerald-800';
+    if (status === 'Partial') return 'bg-amber-100 text-amber-800';
+    return 'bg-rose-100 text-rose-800';
   };
 
   return (
@@ -144,52 +307,66 @@ export default function Sales() {
         setSidebarOpen={setSidebarOpen}
       />
 
-      {/* MAIN CONTENT */}
-      <div className="flex-1 bg-white p-5 md:p-7 overflow-y-auto">
+      <div className="flex-1 bg-[#f8faf9] p-5 md:p-8 overflow-y-auto">
         <Topbar setSidebarOpen={setSidebarOpen} />
 
-        {/* Page Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
-          <div className="flex items-center gap-3.5">
-            <div className="w-12 h-12 rounded-full bg-[#16a34a] text-white flex items-center justify-center shadow-sm shrink-0">
-              <Plus className="w-6 h-6" strokeWidth={2.5} />
-            </div>
-            <div>
-              <h2 className="text-2xl font-extrabold text-[#072916] leading-tight">
-                Sales
-              </h2>
-              <p className="text-xs sm:text-sm text-gray-500">
-                Record avocado sales
-              </p>
-            </div>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+          <div>
+            <h1 className="text-3xl font-extrabold text-slate-900 flex items-center gap-2.5">
+              <PackageMinus className="w-7 h-7 text-rose-600" />
+              Sales
+            </h1>
+            <p className="text-sm text-slate-500 mt-1">
+              Record avocado sales, quantities, totals, and history.
+            </p>
           </div>
 
-          <button
-            type="button"
-            onClick={handleOpenHistory}
-            className="inline-flex items-center gap-2 bg-[#e6f9ed] hover:bg-[#d2f4df] text-[#0f5132] border border-[#b7e9ca] font-semibold text-xs sm:text-sm px-4 py-2.5 rounded-xl transition cursor-pointer self-start sm:self-auto"
-          >
-            <History className="w-4 h-4 text-[#16a34a]" />
-            <span>View Sales History</span>
-            {history.length > 0 && (
-              <span className="ml-1 px-2 py-0.5 text-[11px] font-bold rounded-full bg-[#16a34a] text-white">
-                {history.length}
-              </span>
-            )}
-          </button>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={fetchHistory}
+              disabled={loadingHistory}
+              className="inline-flex items-center gap-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-semibold text-sm px-3.5 py-2.5 rounded-xl cursor-pointer"
+            >
+              <RefreshCw className={`w-4 h-4 ${loadingHistory ? 'animate-spin' : ''}`} />
+              Refresh
+            </button>
+
+            <button
+              type="button"
+              onClick={handleOpenHistory}
+              className="inline-flex items-center gap-2 bg-white border border-emerald-200 hover:bg-emerald-50 text-emerald-800 font-semibold text-sm px-3.5 py-2.5 rounded-xl cursor-pointer"
+            >
+              <History className="w-4 h-4 text-emerald-600" />
+              <span>History</span>
+              {history.length > 0 && (
+                <span className="px-2 py-0.5 text-[11px] font-bold rounded-full bg-emerald-600 text-white">
+                  {history.length}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setModalOpen(true)}
+              className="inline-flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm px-4 py-2.5 rounded-xl shadow-sm cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              Record Sale
+            </button>
+          </div>
         </div>
 
-        {/* Toast Messages */}
         {savedToast && (
-          <div className="mb-4 px-4 py-3 rounded-xl bg-[#e6f9ed] border border-[#b7e9ca] text-[#0f5132] text-sm font-medium flex items-center justify-between">
+          <div className="mb-4 rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-2.5 text-sm font-medium text-emerald-800 flex items-center justify-between">
             <span className="flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 text-[#16a34a]" />
+              <CheckCircle2 className="w-4 h-4 text-emerald-600" />
               {savedToast}
             </span>
             <button
               type="button"
               onClick={() => setSavedToast('')}
-              className="text-gray-500 hover:text-gray-800 cursor-pointer"
+              className="text-emerald-700 hover:text-emerald-950 cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -197,46 +374,202 @@ export default function Sales() {
         )}
 
         {errorToast && (
-          <div className="mb-4 px-4 py-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm font-medium flex items-center justify-between">
+          <div className="mb-4 rounded-xl bg-rose-50 border border-rose-200 px-4 py-2.5 text-sm font-medium text-rose-700 flex items-center justify-between">
             <span>{errorToast}</span>
             <button
               type="button"
               onClick={() => setErrorToast('')}
-              className="text-red-500 hover:text-red-800 cursor-pointer"
+              className="text-rose-600 hover:text-rose-900 cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
         )}
 
-        {/* Main Card */}
-        <form
-          onSubmit={handleSubmit}
-          className="bg-white rounded-2xl border border-gray-200/90 shadow-sm p-5 md:p-6"
-        >
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {/* Left Avocado Image */}
-            <div className="lg:col-span-4">
-              <div className="rounded-2xl overflow-hidden border border-gray-200/70 bg-[#f4f7f5] h-72 sm:h-80 lg:h-[360px]">
-                <img
-                  src="https://images.unsplash.com/photo-1590301157890-4810ed352733?auto=format&fit=crop&w=800&q=80"
-                  alt="Fresh Avocados in Basket"
-                  className="w-full h-full object-cover"
-                />
-              </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
+          <div className="bg-white rounded-2xl border border-slate-100 p-5 flex items-center gap-4 shadow-sm">
+            <div className="w-11 h-11 rounded-xl bg-purple-600 text-white flex items-center justify-center">
+              <Boxes className="w-5 h-5" />
+            </div>
+            <div>
+              <p className="text-xs font-semibold text-slate-500">Total Quantity</p>
+              <p className="text-2xl font-extrabold text-slate-900">
+                {stats.totalQuantity.toLocaleString()}
+              </p>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-slate-100 p-5 flex items-center gap-4 shadow-sm">
+            <div className="w-11 h-11 rounded-xl bg-emerald-600 text-white flex items-center justify-center">
+              <DollarSign className="w-5 h-5" />
+            </div>
+            <div>
+              <p className="text-xs font-semibold text-slate-500">Total Revenue</p>
+              <p className="text-2xl font-extrabold text-slate-900">
+                {fmtMoney(stats.totalRevenue)}
+              </p>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-slate-100 p-5 flex items-center gap-4 shadow-sm">
+            <div className="w-11 h-11 rounded-xl bg-blue-600 text-white flex items-center justify-center">
+              <DollarSign className="w-5 h-5" />
+            </div>
+            <div>
+              <p className="text-xs font-semibold text-slate-500">Amount Paid</p>
+              <p className="text-2xl font-extrabold text-slate-900">
+                {fmtMoney(stats.totalPaid)}
+              </p>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-slate-100 p-5 flex items-center gap-4 shadow-sm">
+            <div className="w-11 h-11 rounded-xl bg-amber-500 text-white flex items-center justify-center">
+              <DollarSign className="w-5 h-5" />
+            </div>
+            <div>
+              <p className="text-xs font-semibold text-slate-500">Remaining</p>
+              <p className="text-2xl font-extrabold text-slate-900">
+                {fmtMoney(stats.totalRemaining)}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
+          <div className="p-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <span className="text-xs font-bold text-slate-600">
+              Sales Records: {filteredRows.length}
+            </span>
+
+            <div className="relative w-full sm:w-72">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search invoice, customer, item..."
+                className="w-full pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-emerald-500/20"
+              />
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            {loadingHistory ? (
+              <p className="text-center text-sm text-slate-500 py-10">
+                Soo raraya xogta Sales...
+              </p>
+            ) : filteredRows.length === 0 ? (
+              <p className="text-center text-sm text-slate-500 py-10">
+                Weli wax Sales ah lama kaydin.
+              </p>
+            ) : (
+              <table className="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 text-xs uppercase text-slate-500 bg-slate-50/70">
+                    <th className="py-3 px-4">Date</th>
+                    <th className="py-3 px-4">Customer</th>
+                    <th className="py-3 px-4">Item</th>
+                    <th className="py-3 px-4">Qty</th>
+                    <th className="py-3 px-4">Unit Price</th>
+                    <th className="py-3 px-4">Total</th>
+                    <th className="py-3 px-4">Status</th>
+                    <th className="py-3 px-4 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredRows.map((row) => (
+                    <tr
+                      key={row.id || row._id}
+                      className="border-b border-slate-100 hover:bg-slate-50/60"
+                    >
+                      <td className="py-3 px-4 text-slate-600 whitespace-nowrap">
+                        {row.date || ''}
+                        {row.invoice ? (
+                          <span className="block text-[11px] text-slate-400">
+                            {row.invoice}
+                          </span>
+                        ) : null}
+                      </td>
+                      <td className="py-3 px-4 font-semibold text-slate-900 whitespace-nowrap">
+                        {row.customer || 'Walk-in Customer'}
+                      </td>
+                      <td className="py-3 px-4">
+                        <p className="font-bold text-slate-900">
+                          {row.itemName || 'Avocado Stock'}
+                        </p>
+                        <p className="text-xs text-slate-500">
+                          {row.method || 'Cash'}
+                        </p>
+                      </td>
+                      <td className="py-3 px-4 font-semibold text-slate-800 whitespace-nowrap">
+                        {toNum(row.quantity).toLocaleString()} pcs
+                      </td>
+                      <td className="py-3 px-4 text-slate-700 whitespace-nowrap">
+                        {fmtMoney(row.unitPrice)}
+                      </td>
+                      <td className="py-3 px-4 font-bold text-slate-900 whitespace-nowrap">
+                        {fmtMoney(row.amount ?? row.totalAmount)}
+                      </td>
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        <span
+                          className={`text-xs font-bold px-2.5 py-1 rounded-full ${statusBadge(
+                            row.paymentStatus
+                          )}`}
+                        >
+                          {row.paymentStatus || 'Paid'}
+                        </span>
+                      </td>
+                      <td className="py-3 px-4 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => setEditTarget(row)}
+                          className="p-1.5 rounded-lg hover:bg-blue-50 text-blue-600 cursor-pointer"
+                          title="Update"
+                        >
+                          <Pencil className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeleteTarget(row)}
+                          className="p-1.5 rounded-lg hover:bg-rose-50 text-rose-600 cursor-pointer ml-1"
+                          title="Delete"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {modalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 w-full max-w-lg shadow-xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+              <h3 className="font-extrabold text-slate-900">Record Sale</h3>
+              <button
+                type="button"
+                onClick={() => setModalOpen(false)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-600 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
 
-            {/* Right Form Fields */}
-            <div className="lg:col-span-8 space-y-4">
-              {/* Customer */}
+            <form onSubmit={handleSubmit} className="p-5 space-y-4 text-sm">
               <div>
-                <label className="block text-xs font-bold text-gray-800 mb-1.5">
-                  Customer <span className="text-red-500">*</span>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Customer *
                 </label>
                 <select
                   value={form.customer}
                   onChange={(e) => handleChange('customer', e.target.value)}
-                  className="w-full bg-white border border-gray-300 rounded-xl px-3.5 py-2.5 text-sm text-gray-800 outline-none focus:ring-2 focus:ring-[#16a34a]/30 focus:border-[#16a34a]"
+                  className="w-full border border-slate-200 rounded-xl px-3 py-2 outline-none focus:ring-2 focus:ring-emerald-500/20 bg-white"
                 >
                   <option value="">Select Customer</option>
                   {customersList.map((cust) => (
@@ -247,103 +580,171 @@ export default function Sales() {
                 </select>
               </div>
 
-              {/* Quantity */}
-              <div>
-                <label className="block text-xs font-bold text-gray-800 mb-1.5">
-                  Quantity <span className="text-red-500">*</span>
-                </label>
-                <input
-                  type="number"
-                  value={form.quantity}
-                  onChange={(e) => handleChange('quantity', e.target.value)}
-                  placeholder="50"
-                  className="w-full bg-white border border-gray-300 rounded-xl px-3.5 py-2.5 text-sm text-gray-900 font-medium outline-none focus:ring-2 focus:ring-[#16a34a]/30 focus:border-[#16a34a]"
-                />
-              </div>
-
-              {/* Unit Price */}
-              <div>
-                <label className="block text-xs font-bold text-gray-800 mb-1.5">
-                  Unit Price (USD) <span className="text-red-500">*</span>
-                </label>
-                <div className="relative">
-                  <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm text-gray-500 font-semibold">
-                    $
-                  </span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Quantity *
+                  </label>
                   <input
                     type="number"
+                    value={form.quantity}
+                    onChange={(e) => handleChange('quantity', e.target.value)}
+                    placeholder="50"
+                    className="w-full border border-slate-200 rounded-xl px-3 py-2 outline-none focus:ring-2 focus:ring-emerald-500/20"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Unit Price (USD) *
+                  </label>
+                  <input
+                    type="number"
+                    step="any"
                     value={form.unitPrice}
                     onChange={(e) => handleChange('unitPrice', e.target.value)}
                     placeholder="1.00"
-                    className="w-full bg-white border border-gray-300 rounded-xl pl-8 pr-3.5 py-2.5 text-sm text-gray-900 font-medium outline-none focus:ring-2 focus:ring-[#16a34a]/30 focus:border-[#16a34a]"
+                    className="w-full border border-slate-200 rounded-xl px-3 py-2 outline-none focus:ring-2 focus:ring-emerald-500/20"
                   />
                 </div>
               </div>
 
-              {/* Total Amount */}
-              <div>
-                <label className="block text-xs font-bold text-gray-800 mb-1.5">
-                  Total Amount
-                </label>
-                <div className="w-full bg-[#eef2f0] border border-gray-200 rounded-xl px-3.5 py-2.5 text-sm font-extrabold text-gray-900">
-                  ${totalAmount}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Payment Status *
+                  </label>
+                  <select
+                    value={form.paymentStatus}
+                    onChange={(e) => {
+                      const nextStatus = e.target.value;
+                      setForm((prev) => ({
+                        ...prev,
+                        paymentStatus: nextStatus,
+                        amountPaid:
+                          nextStatus === 'Paid'
+                            ? totalAmount
+                            : nextStatus === 'Pending'
+                              ? '0'
+                              : prev.amountPaid,
+                      }));
+                    }}
+                    className="w-full border border-slate-200 rounded-xl px-3 py-2 outline-none focus:ring-2 focus:ring-emerald-500/20 bg-white"
+                  >
+                    <option value="Paid">Paid</option>
+                    <option value="Partial">Partial</option>
+                    <option value="Pending">Pending</option>
+                  </select>
                 </div>
-              </div>
 
-              {/* Date */}
-              <div>
-                <label className="block text-xs font-bold text-gray-800 mb-1.5">
-                  Date <span className="text-red-500">*</span>
-                </label>
-                <div className="relative">
-                  <Calendar className="w-4 h-4 text-gray-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Amount Paid (USD)
+                  </label>
                   <input
-                    type="date"
-                    value={form.date}
-                    onChange={(e) => handleChange('date', e.target.value)}
-                    className="w-full bg-white border border-gray-300 rounded-xl pl-10 pr-3.5 py-2.5 text-sm text-gray-800 outline-none focus:ring-2 focus:ring-[#16a34a]/30 focus:border-[#16a34a]"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    disabled={form.paymentStatus !== 'Partial'}
+                    value={
+                      form.paymentStatus === 'Paid'
+                        ? totalAmount
+                        : form.paymentStatus === 'Pending'
+                          ? '0'
+                          : form.amountPaid
+                    }
+                    onChange={(e) => handleChange('amountPaid', e.target.value)}
+                    placeholder="0.00"
+                    className="w-full border border-slate-200 rounded-xl px-3 py-2 outline-none focus:ring-2 focus:ring-emerald-500/20 disabled:bg-slate-100 disabled:text-slate-600"
                   />
                 </div>
               </div>
 
-              {/* Remarks */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Method
+                  </label>
+                  <select
+                    value={form.method}
+                    onChange={(e) => handleChange('method', e.target.value)}
+                    className="w-full border border-slate-200 rounded-xl px-3 py-2 outline-none focus:ring-2 focus:ring-emerald-500/20 bg-white"
+                  >
+                    <option value="Cash">Cash</option>
+                    <option value="EVC Plus">EVC Plus</option>
+                    <option value="Bank">Bank</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Date *
+                  </label>
+                  <div className="relative">
+                    <Calendar className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="date"
+                      value={form.date}
+                      onChange={(e) => handleChange('date', e.target.value)}
+                      className="w-full border border-slate-200 rounded-xl pl-9 pr-3 py-2 outline-none focus:ring-2 focus:ring-emerald-500/20"
+                    />
+                  </div>
+                </div>
+              </div>
+
               <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Remarks
+                </label>
                 <input
                   type="text"
                   value={form.remarks}
                   onChange={(e) => handleChange('remarks', e.target.value)}
                   placeholder="Sold in market"
-                  className="w-full bg-white border border-gray-300 rounded-xl px-3.5 py-2.5 text-sm text-gray-800 outline-none focus:ring-2 focus:ring-[#16a34a]/30 focus:border-[#16a34a]"
+                  className="w-full border border-slate-200 rounded-xl px-3 py-2 outline-none focus:ring-2 focus:ring-emerald-500/20"
                 />
               </div>
-            </div>
+
+              <div className="flex items-center justify-between pt-2 border-t border-slate-100">
+                <span className="text-xs font-bold text-slate-600">
+                  Total Amount: ${totalAmount}
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleReset}
+                    disabled={submitting}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 text-slate-700 font-semibold cursor-pointer"
+                  >
+                    <RotateCcw className="w-4 h-4" />
+                    Reset
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold cursor-pointer disabled:opacity-60"
+                  >
+                    <FileCheck2 className="w-4 h-4" />
+                    {submitting ? 'Saving...' : 'Record Sale'}
+                  </button>
+                </div>
+              </div>
+            </form>
           </div>
+        </div>
+      )}
 
-          {/* Bottom Actions */}
-          <div className="mt-6 pt-4 border-t border-gray-100 flex flex-wrap items-center justify-end gap-3">
-            <button
-              type="submit"
-              disabled={submitting}
-              className="inline-flex items-center justify-center gap-2 bg-[#0b6b3a] hover:bg-[#09562e] disabled:opacity-60 text-white font-bold text-sm px-5 py-3 rounded-xl shadow-sm transition cursor-pointer"
-            >
-              <FileCheck2 className="w-4 h-4" />
-              <span>{submitting ? 'Saving...' : 'Record Sale'}</span>
-            </button>
+      <UpdateSalesModal
+        row={editTarget}
+        onClose={() => setEditTarget(null)}
+        onUpdated={handleUpdatedFromModal}
+      />
 
-            <button
-              type="button"
-              onClick={handleReset}
-              disabled={submitting}
-              className="inline-flex items-center justify-center gap-2 bg-[#e5e7eb] hover:bg-[#d1d5db] disabled:opacity-60 text-gray-800 font-bold text-sm px-5 py-3 rounded-xl transition cursor-pointer"
-            >
-              <RotateCcw className="w-4 h-4" />
-              <span>Reset</span>
-            </button>
-          </div>
-        </form>
-      </div>
+      <DeleteSalesModal
+        row={deleteTarget}
+        onClose={() => setDeleteTarget(null)}
+        onDeleted={handleDeletedFromModal}
+      />
 
-      {/* Sales History Modal */}
       <SalesHistoryModal
         showHistory={showHistory}
         setShowHistory={setShowHistory}

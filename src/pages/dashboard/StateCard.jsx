@@ -7,10 +7,13 @@ import {
   BadgeDollarSign,
 } from 'lucide-react';
 import { getStockIn } from '../../api/StockInApi';
+import stockOutApi from '../../api/stockOutApi';
+import { getSales } from '../../api/salesApi';
 
 const DEFAULT_STATS = {
   totalStockIn: 0,
   totalStockOut: 0,
+  totalSalesQty: 0,
   currentStock: 0,
   totalSales: 0,
   todaysSales: 0,
@@ -36,89 +39,259 @@ const formatCurrency = (val) => {
   })}`;
 };
 
-const extractList = (payload) => {
+const extractList = (payload, keys = []) => {
   if (Array.isArray(payload)) return payload;
-  if (Array.isArray(payload?.data)) return payload.data;
-  if (Array.isArray(payload?.result)) return payload.result;
-  if (Array.isArray(payload?.stockIns)) return payload.stockIns;
+  if (!payload || typeof payload !== 'object') return [];
+  for (const key of keys) {
+    if (Array.isArray(payload[key])) return payload[key];
+    if (Array.isArray(payload?.data?.[key])) return payload.data[key];
+  }
+  if (Array.isArray(payload.data)) return payload.data;
+  if (Array.isArray(payload?.data?.data)) return payload.data.data;
+  if (Array.isArray(payload.result)) return payload.result;
+  if (Array.isArray(payload.sales)) return payload.sales;
+  if (Array.isArray(payload.stockOuts)) return payload.stockOuts;
   return [];
 };
 
-const getQuantity = (item) =>
-  toSafeNumber(
-    item?.qty ?? item?.quantity ?? item?.totalQty ?? item?.count ?? 0,
-    0
-  );
+const getQuantity = (item) => {
+  if (!item || typeof item !== 'object') return 0;
 
-export default function StateCard({ stats: externalStats }) {
+  const direct =
+    item.quantity ??
+    item.qty ??
+    item.totalQty ??
+    item.totalQuantity ??
+    item.soldQty ??
+    item.soldQuantity ??
+    item.unitsSold ??
+    item.count;
+
+  if (direct !== undefined && direct !== null && direct !== '') {
+    return toSafeNumber(direct, 0);
+  }
+
+  return 0;
+};
+
+const getAmount = (item) => {
+  const direct =
+    item?.amount ??
+    item?.totalAmount ??
+    item?.totalCost ??
+    item?.amountPaid ??
+    item?.total;
+
+  if (direct !== undefined && direct !== null && direct !== '') {
+    return toSafeNumber(direct, 0);
+  }
+
+  const qty = getQuantity(item);
+  const unitPrice = toSafeNumber(item?.unitPrice ?? item?.price ?? 0, 0);
+  return qty * unitPrice;
+};
+
+const getMogadishuDate = (dateInput) => {
+  if (!dateInput) return '';
+  const d = new Date(dateInput);
+  if (Number.isNaN(d.getTime())) return '';
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Africa/Mogadishu',
+  }).format(d);
+};
+
+export default function StateCard({
+  stats: externalStats,
+  salesHistory,
+  refreshKey = 0,
+}) {
   const [stats, setStats] = useState(DEFAULT_STATS);
-  const [loading, setLoading] = useState(!externalStats);
+  const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
 
   useEffect(() => {
-    if (externalStats) {
-      const inVal = toSafeNumber(externalStats.totalStockIn, 0);
-      const outVal = toSafeNumber(externalStats.totalStockOut, 0);
-      const todaySales = toSafeNumber(externalStats.todaysSales, 0);
-      setStats({
-        totalStockIn: inVal,
-        totalStockOut: outVal,
-        currentStock:
-          externalStats.currentStock !== undefined
-            ? toSafeNumber(externalStats.currentStock, 0)
-            : inVal - outVal,
-        totalSales:
-          externalStats.totalSales !== undefined
-            ? toSafeNumber(externalStats.totalSales, 0)
-            : todaySales,
-        todaysSales: todaySales,
-      });
-      setLoading(false);
-      setErrorMsg('');
-      return;
-    }
-
     let cancelled = false;
 
     const fetchStats = async () => {
       setLoading(true);
       setErrorMsg('');
 
-      try {
-        const stockInRes = await getStockIn();
-        if (cancelled) return;
+      const [
+        stockInResult,
+        stockOutListResult,
+        stockOutStatsResult,
+        salesResult,
+      ] = await Promise.allSettled([
+        getStockIn(),
+        stockOutApi.getAll(),
+        stockOutApi.getStatistics(),
+        getSales(),
+      ]);
 
-        const stockInList = extractList(stockInRes);
-        const totalStockIn = stockInList.reduce(
+      if (cancelled) return;
+
+      let totalStockIn = 0;
+      let hadError = false;
+
+      if (stockInResult.status === 'fulfilled') {
+        const stockInList = extractList(stockInResult.value, ['stockIns']);
+        totalStockIn = stockInList.reduce(
           (sum, item) => sum + getQuantity(item),
           0
         );
-
-        setStats({
-          totalStockIn,
-          totalStockOut: 0,
-          currentStock: totalStockIn,
-          totalSales: 0,
-          todaysSales: 0,
-        });
-      } catch (err) {
-        console.error('Failed to fetch stock stats:', err);
-        if (!cancelled) {
-          setStats(DEFAULT_STATS);
-          setErrorMsg('Xogta dashboard-ka lama soo rari karin.');
-        }
-      } finally {
-        if (!cancelled) {
-          setLoading(false);
-        }
+      } else {
+        console.error('StockIn API Error:', stockInResult.reason);
+        hadError = true;
       }
+
+      // 1) Stock Out (Qty)
+      let stockOutList = [];
+      let hasStockOutApiData = false;
+
+      if (stockOutListResult.status === 'fulfilled') {
+        stockOutList = extractList(stockOutListResult.value, [
+          'stockOuts',
+          'stockout',
+          'items',
+        ]).filter(
+          (row) => String(row?.status || '').toLowerCase() !== 'cancelled'
+        );
+        hasStockOutApiData = stockOutList.length > 0;
+      } else {
+        console.error('StockOut API Error:', stockOutListResult.reason);
+        hadError = true;
+      }
+
+      const stockOutApiStats =
+        stockOutStatsResult.status === 'fulfilled'
+          ? stockOutStatsResult.value?.data || stockOutStatsResult.value || {}
+          : {};
+
+      const computedStockOutQty = stockOutList.reduce(
+        (sum, row) => sum + getQuantity(row),
+        0
+      );
+
+      const resolvedStockIn =
+        externalStats?.totalStockIn !== undefined && totalStockIn === 0
+          ? toSafeNumber(externalStats.totalStockIn, 0)
+          : totalStockIn;
+
+      const apiOutQty = toSafeNumber(
+        stockOutApiStats.totalQuantity ?? stockOutApiStats.totalStockOut,
+        0
+      );
+
+      const resolvedStockOutQty = hasStockOutApiData
+        ? computedStockOutQty
+        : apiOutQty > 0
+          ? apiOutQty
+          : toSafeNumber(externalStats?.totalStockOut, 0);
+
+      // 2) Sales (Qty + Total Sales + Today's Sales)
+      let salesPayload = null;
+      let salesList = [];
+      let hasSalesApiData = false;
+
+      if (salesResult.status === 'fulfilled') {
+        salesPayload = salesResult.value;
+        salesList = extractList(salesPayload, ['sales', 'history']).filter(
+          (row) => String(row?.status || '').toLowerCase() !== 'cancelled'
+        );
+        hasSalesApiData = salesList.length > 0;
+      } else {
+        console.error('Sales API Error:', salesResult.reason);
+        hadError = true;
+      }
+
+      const historyList = Array.isArray(salesHistory)
+        ? salesHistory.filter(
+            (item) => String(item?.status || '').toLowerCase() !== 'cancelled'
+          )
+        : [];
+
+      const salesApiStats = salesPayload?.stats || salesPayload?.data?.stats || {};
+
+      const computedSalesQty = salesList.reduce(
+        (sum, row) => sum + getQuantity(row),
+        0
+      );
+      const historySalesQty = historyList.reduce(
+        (sum, item) => sum + getQuantity(item),
+        0
+      );
+
+      const resolvedSalesQty = hasSalesApiData
+        ? computedSalesQty
+        : historySalesQty > 0
+          ? historySalesQty
+          : toSafeNumber(
+              salesApiStats.totalSalesQty ??
+                salesApiStats.totalQuantity ??
+                externalStats?.totalSalesQty,
+              0
+            );
+
+      // Current Stock = Total Stock In - Total Stock Out - Total Sales (Qty)
+      const currentStock = Math.max(
+        0,
+        resolvedStockIn - resolvedStockOutQty - resolvedSalesQty
+      );
+
+      const computedTotalSales = salesList.reduce(
+        (sum, row) => sum + getAmount(row),
+        0
+      );
+      const historyTotalSales = historyList.reduce(
+        (sum, item) => sum + getAmount(item),
+        0
+      );
+
+      const resolvedTotalSales =
+        salesApiStats.totalSales !== undefined
+          ? toSafeNumber(salesApiStats.totalSales, computedTotalSales)
+          : hasSalesApiData
+            ? computedTotalSales
+            : historyTotalSales;
+
+      const todayKey = getMogadishuDate(new Date());
+      const computedTodaySales = salesList
+        .filter((row) => {
+          const rowDateKey =
+            row?.createdDate ||
+            row?.updateDate ||
+            getMogadishuDate(row?.createdAt);
+          return rowDateKey === todayKey;
+        })
+        .reduce((sum, row) => sum + getAmount(row), 0);
+
+      const resolvedTodaysSales =
+        salesApiStats.todaySales !== undefined
+          ? toSafeNumber(salesApiStats.todaySales, computedTodaySales)
+          : computedTodaySales;
+
+      setStats({
+        totalStockIn: resolvedStockIn,
+        totalStockOut: resolvedStockOutQty,
+        totalSalesQty: resolvedSalesQty,
+        currentStock,
+        totalSales: resolvedTotalSales,
+        todaysSales: resolvedTodaysSales,
+      });
+
+      setErrorMsg(
+        hadError && resolvedTotalSales === 0 && resolvedStockIn === 0
+          ? 'Xogta dashboard-ka lama soo rari karin. Fadlan eeg Console (F12).'
+          : ''
+      );
+      setLoading(false);
     };
 
     fetchStats();
     return () => {
       cancelled = true;
     };
-  }, [externalStats]);
+  }, [refreshKey, externalStats, salesHistory]);
 
   const cards = [
     {
@@ -140,7 +313,7 @@ export default function StateCard({ stats: externalStats }) {
     {
       id: 'sales-qty',
       title: 'Total Sales (Qty)',
-      value: formatNumber(stats.totalStockOut),
+      value: formatNumber(stats.totalSalesQty),
       icon: ShoppingCart,
       cardClass: 'bg-[#f3e8ff] border-[#e9d5ff]',
       iconClass: 'bg-[#9333ea]',

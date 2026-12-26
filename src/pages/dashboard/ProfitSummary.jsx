@@ -3,6 +3,7 @@ import { Trophy } from 'lucide-react';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts';
 import { getAllExpenses } from '../../api/expensesApi';
 import { getStockIn } from '../../api/StockInApi';
+import { getSales } from '../../api/salesApi';
 
 const toSafeNumber = (val, fallback = 0) => {
   if (typeof val === 'number') return Number.isFinite(val) ? val : fallback;
@@ -25,12 +26,16 @@ const formatCurrency = (val) => {
 
 const formatNumber = (val) => toSafeNumber(val, 0).toLocaleString();
 
-const extractList = (payload) => {
+const extractList = (payload, extraKeys = []) => {
   if (Array.isArray(payload)) return payload;
-  if (Array.isArray(payload?.data)) return payload.data;
-  if (Array.isArray(payload?.result)) return payload.result;
-  if (Array.isArray(payload?.expenses)) return payload.expenses;
-  if (Array.isArray(payload?.stockIns)) return payload.stockIns;
+  if (!payload || typeof payload !== 'object') return [];
+
+  const keys = ['data', 'result', 'sales', 'history', 'expenses', 'stockIns', ...extraKeys];
+  for (const key of keys) {
+    if (Array.isArray(payload[key])) return payload[key];
+    if (Array.isArray(payload?.data?.[key])) return payload.data[key];
+  }
+  if (Array.isArray(payload?.data?.data)) return payload.data.data;
   return [];
 };
 
@@ -52,12 +57,30 @@ const getExpenseAmount = (item) =>
     0
   );
 
+const getSaleAmount = (sale) => {
+  const direct =
+    sale?.amount ??
+    sale?.totalAmount ??
+    sale?.totalCost ??
+    sale?.amountPaid ??
+    sale?.total;
+
+  if (direct !== undefined && direct !== null && direct !== '') {
+    return toSafeNumber(direct, 0);
+  }
+
+  const qty = getQuantity(sale);
+  const unitPrice = toSafeNumber(sale?.unitPrice ?? sale?.price ?? 0, 0);
+  return qty * unitPrice;
+};
+
 export default function ProfitSummary({
   data,
   netProfit,
   salesTotal,
   expensesTotal,
   currentStock,
+  refreshKey = 0,
 }) {
   const hasExternalSummary =
     Array.isArray(data) &&
@@ -98,38 +121,71 @@ export default function ProfitSummary({
       setSummary((prev) => ({ ...prev, loading: true, errorMsg: '' }));
 
       try {
-        const [expensesSettled, stockInSettled] = await Promise.allSettled([
-          getAllExpenses(),
-          getStockIn(),
-        ]);
+        const [salesSettled, expensesSettled, stockInSettled] =
+          await Promise.allSettled([
+            getSales(),
+            getAllExpenses(),
+            getStockIn(),
+          ]);
 
         if (cancelled) return;
+
+        const salesPayload =
+          salesSettled.status === 'fulfilled' ? salesSettled.value : null;
+        const salesList = extractList(salesPayload).filter(
+          (sale) => String(sale?.status || '').toLowerCase() !== 'cancelled'
+        );
+
+        const computedSales = salesList.reduce(
+          (sum, sale) => sum + getSaleAmount(sale),
+          0
+        );
+
+        const apiStats = salesPayload?.stats || {};
+        const sales =
+          salesTotal !== undefined
+            ? toSafeNumber(salesTotal, computedSales)
+            : apiStats.totalSales !== undefined
+              ? toSafeNumber(apiStats.totalSales, computedSales)
+              : computedSales;
 
         const expensesList =
           expensesSettled.status === 'fulfilled'
             ? extractList(expensesSettled.value)
             : [];
+        const computedExpenses = expensesList.reduce(
+          (sum, item) => sum + getExpenseAmount(item),
+          0
+        );
+        const expenses =
+          expensesTotal !== undefined
+            ? toSafeNumber(expensesTotal, computedExpenses)
+            : computedExpenses;
+
         const stockInList =
           stockInSettled.status === 'fulfilled'
             ? extractList(stockInSettled.value)
             : [];
-
-        const expenses = expensesList.reduce(
-          (sum, item) => sum + getExpenseAmount(item),
-          0
-        );
-        const sales = toSafeNumber(salesTotal, 0);
-
         const totalStockInQty = stockInList.reduce(
           (sum, item) => sum + getQuantity(item),
           0
         );
+        const totalStockOutQty = salesList.reduce(
+          (sum, sale) => sum + getQuantity(sale),
+          0
+        );
+
         const computedCurrentStock =
           currentStock !== undefined
             ? toSafeNumber(currentStock, 0)
-            : totalStockInQty;
+            : Math.max(0, totalStockInQty - totalStockOutQty);
 
         const computedNetProfit = sales - expenses;
+
+        const allRejected =
+          salesSettled.status === 'rejected' &&
+          expensesSettled.status === 'rejected' &&
+          stockInSettled.status === 'rejected';
 
         setSummary({
           sales,
@@ -137,11 +193,9 @@ export default function ProfitSummary({
           currentStock: computedCurrentStock,
           netProfit: computedNetProfit,
           loading: false,
-          errorMsg:
-            expensesSettled.status === 'rejected' &&
-            stockInSettled.status === 'rejected'
-              ? 'Xogta Profit Summary lama soo rari karin.'
-              : '',
+          errorMsg: allRejected
+            ? 'Xogta Profit Summary lama soo rari karin.'
+            : '',
         });
       } catch (err) {
         console.error('Failed to load profit summary:', err);
@@ -159,7 +213,14 @@ export default function ProfitSummary({
     return () => {
       cancelled = true;
     };
-  }, [hasExternalSummary, salesTotal, expensesTotal, currentStock, netProfit]);
+  }, [
+    hasExternalSummary,
+    salesTotal,
+    expensesTotal,
+    currentStock,
+    netProfit,
+    refreshKey,
+  ]);
 
   const rawChartData = hasExternalSummary
     ? data
@@ -178,15 +239,21 @@ export default function ProfitSummary({
 
   const displayNetProfit = summary.loading
     ? '...'
-    : netProfit ?? formatCurrency(summary.netProfit);
+    : netProfit !== undefined
+      ? formatCurrency(netProfit)
+      : formatCurrency(summary.netProfit);
 
   const displaySales = summary.loading
     ? '...'
-    : salesTotal ?? formatCurrency(summary.sales);
+    : salesTotal !== undefined
+      ? formatCurrency(salesTotal)
+      : formatCurrency(summary.sales);
 
   const displayExpenses = summary.loading
     ? '...'
-    : expensesTotal ?? formatCurrency(summary.expenses);
+    : expensesTotal !== undefined
+      ? formatCurrency(expensesTotal)
+      : formatCurrency(summary.expenses);
 
   const displayCurrentStock = summary.loading
     ? '...'
