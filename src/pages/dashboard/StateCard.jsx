@@ -2,11 +2,11 @@ import React, { useEffect, useState } from 'react';
 import {
   PackagePlus,
   PackageMinus,
+  ShoppingCart,
   Box,
   BadgeDollarSign,
 } from 'lucide-react';
 import { getStockIn } from '../../api/StockInApi';
-import { getStockOut } from '../../api/stockOutApi';
 
 const DEFAULT_STATS = {
   totalStockIn: 0,
@@ -41,117 +41,14 @@ const extractList = (payload) => {
   if (Array.isArray(payload?.data)) return payload.data;
   if (Array.isArray(payload?.result)) return payload.result;
   if (Array.isArray(payload?.stockIns)) return payload.stockIns;
-  if (Array.isArray(payload?.stockOuts)) return payload.stockOuts;
   return [];
 };
-
-const getMogadishuToday = () =>
-  new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Mogadishu' }).format(
-    new Date()
-  );
-
-const normalizeDateStr = (raw) => {
-  if (!raw) return '';
-  const str = String(raw).trim();
-  if (/^\d{4}-\d{2}-\d{2}/.test(str)) return str.slice(0, 10);
-
-  const dmyMatch = str.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
-  if (dmyMatch) {
-    const [, dd, mm, yyyy] = dmyMatch;
-    return `${yyyy}-${mm}-${dd}`;
-  }
-
-  const d = new Date(str);
-  if (!Number.isNaN(d.getTime())) {
-    return new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'Africa/Mogadishu',
-    }).format(d);
-  }
-  return '';
-};
-
-const getRecordDate = (item) =>
-  normalizeDateStr(
-    item?.date ||
-      item?.saleDate ||
-      item?.soldDate ||
-      item?.createdDate ||
-      item?.createdAt ||
-      item?.updatedAt
-  );
 
 const getQuantity = (item) =>
   toSafeNumber(
     item?.qty ?? item?.quantity ?? item?.totalQty ?? item?.count ?? 0,
     0
   );
-
-const getSaleAmount = (item) => {
-  const direct =
-    item?.totalAmount ??
-    item?.total_amount ??
-    item?.total ??
-    item?.totalPrice ??
-    item?.saleTotal ??
-    item?.grandTotal ??
-    item?.amount ??
-    item?.subtotal;
-
-  if (direct !== undefined && direct !== null && String(direct).trim() !== '') {
-    return toSafeNumber(direct, 0);
-  }
-
-  const qty = getQuantity(item);
-  const unit = toSafeNumber(
-    item?.unit ?? item?.unitPrice ?? item?.rate ?? item?.price ?? 0,
-    0
-  );
-  return qty * unit;
-};
-
-const flattenStockOutRecords = (items) => {
-  const rows = [];
-  for (const item of items) {
-    if (!item || typeof item !== 'object') continue;
-
-    const nested =
-      (Array.isArray(item.sales) && item.sales) ||
-      (Array.isArray(item.salesHistory) && item.salesHistory) ||
-      (Array.isArray(item.history) && item.history) ||
-      (Array.isArray(item.records) && item.records) ||
-      (Array.isArray(item.items) && item.items) ||
-      null;
-
-    if (nested && nested.length > 0) {
-      for (const entry of nested) {
-        if (!entry || typeof entry !== 'object') continue;
-        rows.push({
-          ...item,
-          ...entry,
-          totalAmount:
-            entry.totalAmount ??
-            entry.total_amount ??
-            entry.total ??
-            item.totalAmount ??
-            item.total_amount ??
-            item.total,
-          date:
-            entry.date ||
-            entry.saleDate ||
-            entry.soldDate ||
-            entry.createdDate ||
-            item.date ||
-            item.saleDate ||
-            item.createdDate ||
-            item.createdAt,
-        });
-      }
-    } else {
-      rows.push(item);
-    }
-  }
-  return rows;
-};
 
 export default function StateCard({ stats: externalStats }) {
   const [stats, setStats] = useState(DEFAULT_STATS);
@@ -188,44 +85,21 @@ export default function StateCard({ stats: externalStats }) {
       setErrorMsg('');
 
       try {
-        const [stockInRes, stockOutRes] = await Promise.all([
-          getStockIn(),
-          getStockOut(),
-        ]);
-
+        const stockInRes = await getStockIn();
         if (cancelled) return;
 
         const stockInList = extractList(stockInRes);
-        const rawStockOutList = extractList(stockOutRes);
-        const stockOutRows = flattenStockOutRecords(rawStockOutList);
-
         const totalStockIn = stockInList.reduce(
           (sum, item) => sum + getQuantity(item),
           0
         );
-        const totalStockOut = stockOutRows.reduce(
-          (sum, item) => sum + getQuantity(item),
-          0
-        );
-        const currentStock = totalStockIn - totalStockOut;
-
-        const totalSales = stockOutRows.reduce(
-          (sum, item) => sum + getSaleAmount(item),
-          0
-        );
-
-        const today = getMogadishuToday();
-        const todaysSales = stockOutRows.reduce((sum, item) => {
-          const recDate = getRecordDate(item);
-          return recDate === today ? sum + getSaleAmount(item) : sum;
-        }, 0);
 
         setStats({
           totalStockIn,
-          totalStockOut,
-          currentStock,
-          totalSales,
-          todaysSales,
+          totalStockOut: 0,
+          currentStock: totalStockIn,
+          totalSales: 0,
+          todaysSales: 0,
         });
       } catch (err) {
         console.error('Failed to fetch stock stats:', err);
@@ -264,6 +138,14 @@ export default function StateCard({ stats: externalStats }) {
       iconClass: 'bg-[#ef4444]',
     },
     {
+      id: 'sales-qty',
+      title: 'Total Sales (Qty)',
+      value: formatNumber(stats.totalStockOut),
+      icon: ShoppingCart,
+      cardClass: 'bg-[#f3e8ff] border-[#e9d5ff]',
+      iconClass: 'bg-[#9333ea]',
+    },
+    {
       id: 'current-stock',
       title: 'Current Stock',
       value: formatNumber(stats.currentStock),
@@ -284,7 +166,7 @@ export default function StateCard({ stats: externalStats }) {
 
   return (
     <section className="mb-6">
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
         {cards.map((item) => {
           const Icon = item.icon;
           return (

@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { X, Check } from 'lucide-react';
-import { putStockOut } from '../../api/stockOutApi';
+import { putSales } from '../../api/salesApi';
 
-export default function UpdateStockOutModal({
+export default function UpdateSalesModal({
   row,
   onClose,
   onUpdated,
@@ -61,16 +61,18 @@ export default function UpdateStockOutModal({
         quantity: qty,
         unitPrice: price,
         paymentStatus: values.paymentStatus,
-        amountPaid: values.amountPaid === '' ? Number(previewTotal) : Number(values.amountPaid),
+        amountPaid:
+          values.amountPaid === ''
+            ? Number(previewTotal)
+            : Number(values.amountPaid),
         note: values.remarks.trim() || customerName,
       };
 
-      // Haddii row uu leeyahay customerId sax ah, ha u dirin string-ga magaca customer-ka
       if (row.customerId) {
         payload.customerId = row.customerId;
       }
 
-      await putStockOut(payload, `/update-stockout/${docId}`);
+      await putSales(payload, `/update-sales/${docId}`);
       await onUpdated?.();
       onClose();
     } catch (err) {
@@ -92,7 +94,7 @@ export default function UpdateStockOutModal({
       >
         <div className="px-5 py-4 border-b border-gray-100 flex items-center justify-between">
           <h4 className="font-extrabold text-gray-900 text-sm sm:text-base">
-            Update StockOut
+            Update Sales
           </h4>
           <button
             type="button"
@@ -112,35 +114,47 @@ export default function UpdateStockOutModal({
           )}
 
           <div>
-            <label className="block font-semibold text-gray-700 mb-1">Customer</label>
+            <label className="block font-semibold text-gray-700 mb-1">
+              Customer
+            </label>
             <input
               type="text"
               value={values.customer}
-              onChange={(e) => setValues((p) => ({ ...p, customer: e.target.value }))}
+              onChange={(e) =>
+                setValues((p) => ({ ...p, customer: e.target.value }))
+              }
               className="w-full border border-gray-300 rounded-xl px-3 py-2"
             />
           </div>
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block font-semibold text-gray-700 mb-1">Quantity</label>
+              <label className="block font-semibold text-gray-700 mb-1">
+                Quantity
+              </label>
               <input
                 type="number"
                 min="1"
                 step="1"
                 value={values.quantity}
-                onChange={(e) => setValues((p) => ({ ...p, quantity: e.target.value }))}
+                onChange={(e) =>
+                  setValues((p) => ({ ...p, quantity: e.target.value }))
+                }
                 className="w-full border border-gray-300 rounded-xl px-3 py-2"
               />
             </div>
             <div>
-              <label className="block font-semibold text-gray-700 mb-1">Unit Price</label>
+              <label className="block font-semibold text-gray-700 mb-1">
+                Unit Price
+              </label>
               <input
                 type="number"
                 min="0.01"
                 step="0.01"
                 value={values.unitPrice}
-                onChange={(e) => setValues((p) => ({ ...p, unitPrice: e.target.value }))}
+                onChange={(e) =>
+                  setValues((p) => ({ ...p, unitPrice: e.target.value }))
+                }
                 className="w-full border border-gray-300 rounded-xl px-3 py-2"
               />
             </div>
@@ -148,10 +162,14 @@ export default function UpdateStockOutModal({
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block font-semibold text-gray-700 mb-1">Payment Status</label>
+              <label className="block font-semibold text-gray-700 mb-1">
+                Payment Status
+              </label>
               <select
                 value={values.paymentStatus}
-                onChange={(e) => setValues((p) => ({ ...p, paymentStatus: e.target.value }))}
+                onChange={(e) =>
+                  setValues((p) => ({ ...p, paymentStatus: e.target.value }))
+                }
                 className="w-full border border-gray-300 rounded-xl px-3 py-2 bg-white"
               >
                 <option value="Paid">Paid</option>
@@ -160,31 +178,41 @@ export default function UpdateStockOutModal({
               </select>
             </div>
             <div>
-              <label className="block font-semibold text-gray-700 mb-1">Amount Paid</label>
+              <label className="block font-semibold text-gray-700 mb-1">
+                Amount Paid
+              </label>
               <input
                 type="number"
                 min="0"
                 step="0.01"
                 value={values.amountPaid}
-                onChange={(e) => setValues((p) => ({ ...p, amountPaid: e.target.value }))}
+                onChange={(e) =>
+                  setValues((p) => ({ ...p, amountPaid: e.target.value }))
+                }
                 className="w-full border border-gray-300 rounded-xl px-3 py-2"
               />
             </div>
           </div>
 
           <div>
-            <label className="block font-semibold text-gray-700 mb-1">Remarks / Note</label>
+            <label className="block font-semibold text-gray-700 mb-1">
+              Remarks / Note
+            </label>
             <input
               type="text"
               value={values.remarks}
-              onChange={(e) => setValues((p) => ({ ...p, remarks: e.target.value }))}
+              onChange={(e) =>
+                setValues((p) => ({ ...p, remarks: e.target.value }))
+              }
               className="w-full border border-gray-300 rounded-xl px-3 py-2"
             />
           </div>
 
           <div className="rounded-xl bg-gray-50 border border-gray-200 px-3 py-2 flex items-center justify-between">
             <span className="text-gray-600 font-medium">Preview Total:</span>
-            <span className="font-extrabold text-[#15803d]">${previewTotal}</span>
+            <span className="font-extrabold text-[#15803d]">
+              ${previewTotal}
+            </span>
           </div>
 
           <div className="pt-2 flex items-center justify-end gap-2.5">

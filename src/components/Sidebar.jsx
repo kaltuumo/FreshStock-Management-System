@@ -27,9 +27,7 @@ const menuGroups = [
     items: [
       { id: "dashboard", label: "Dashboard", icon: Home, path: "/dashboard" },
       { id: "stock-in", label: "Stock In", icon: PlusSquare, path: "/stock-in" },
-      { id: "stock-out", label: "Stock Out", icon: MinusSquare, path: "/stock-out" },
-      { id: "inventory", label: "Inventory", icon: Package, path: "/inventory" },
-      { id: "sales", label: "Sales", icon: ShoppingCart, path: "/sales" },
+      { id: "sales", label: "Sales", icon: MinusSquare, path: "/sales" },
       { id: "categories", label: "Categories", icon: Layers, path: "/categories" },
     ],
   },
@@ -127,7 +125,7 @@ export default function Sidebar({ activeTab, setActiveTab }) {
 
       {/* Bottom Card & Log Out */}
       <div className="p-4 pt-2 space-y-3">
-        {/* Beder School System Card */}
+        {/* System Info Card */}
         <div className="bg-[#064e23] border border-white/10 rounded-xl p-3 flex items-center gap-3">
           <div className="w-8 h-8 rounded-full bg-[#22c55e] flex items-center justify-center shrink-0">
             <Leaf className="w-4 h-4 text-[#00441b]" strokeWidth={2.5} />

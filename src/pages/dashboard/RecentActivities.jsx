@@ -1,8 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Clock, Plus, ShoppingCart, Wallet, ArrowRight } from 'lucide-react';
-import { getStockIn } from '../../api/StockInApi';     // U waafaji magaca faylkaaga
-import { getStockOut } from '../../api/stockOutApi';   // U waafaji magaca faylkaaga
-import { getAllExpenses } from '../../api/expensesApi'; // U waafaji magaca faylkaaga
+import { getStockIn } from '../../api/StockInApi';
+import { getAllExpenses } from '../../api/expensesApi';
 
 const toSafeNumber = (val, fallback = 0) => {
   if (typeof val === 'number') return Number.isFinite(val) ? val : fallback;
@@ -29,7 +28,6 @@ const extractList = (payload) => {
   if (Array.isArray(payload?.result)) return payload.result;
   if (Array.isArray(payload?.expenses)) return payload.expenses;
   if (Array.isArray(payload?.stockIns)) return payload.stockIns;
-  if (Array.isArray(payload?.stockOuts)) return payload.stockOuts;
   return [];
 };
 
@@ -37,7 +35,6 @@ const getRawDate = (item) =>
   item?.createdAt ||
   item?.updatedAt ||
   item?.date ||
-  item?.saleDate ||
   item?.createdDate ||
   '';
 
@@ -86,23 +83,6 @@ const getProductName = (item) =>
   item?.name ||
   'Items';
 
-const getSaleAmount = (item) => {
-  const direct =
-    item?.total ??
-    item?.totalAmount ??
-    item?.totalPrice ??
-    item?.saleTotal ??
-    item?.grandTotal ??
-    item?.amount ??
-    item?.price ??
-    item?.subtotal;
-
-  if (direct !== undefined && direct !== null && String(direct).trim() !== '') {
-    return toSafeNumber(direct, 0);
-  }
-  return getQuantity(item) * toSafeNumber(item?.unit ?? item?.unitPrice ?? 0, 0);
-};
-
 const getExpenseAmount = (item) =>
   toSafeNumber(
     item?.amount ??
@@ -114,44 +94,7 @@ const getExpenseAmount = (item) =>
     0
   );
 
-const flattenStockOutRecords = (items) => {
-  const rows = [];
-  for (const item of items) {
-    if (!item || typeof item !== 'object') continue;
-
-    const nested =
-      (Array.isArray(item.sales) && item.sales) ||
-      (Array.isArray(item.salesHistory) && item.salesHistory) ||
-      (Array.isArray(item.history) && item.history) ||
-      (Array.isArray(item.items) && item.items) ||
-      null;
-
-    if (nested && nested.length > 0) {
-      for (const entry of nested) {
-        if (!entry || typeof entry !== 'object') continue;
-        rows.push({
-          ...item,
-          ...entry,
-          date:
-            entry.date ||
-            entry.saleDate ||
-            entry.createdDate ||
-            item.date ||
-            item.createdAt,
-        });
-      }
-    } else {
-      rows.push(item);
-    }
-  }
-  return rows;
-};
-
-export default function RecentActivities({
-  items,
-  limit = 5,
-  onViewAll,
-}) {
+export default function RecentActivities({ items, limit = 5, onViewAll }) {
   const [activities, setActivities] = useState(Array.isArray(items) ? items : []);
   const [loading, setLoading] = useState(!Array.isArray(items));
   const [errorMsg, setErrorMsg] = useState('');
@@ -171,17 +114,21 @@ export default function RecentActivities({
       setErrorMsg('');
 
       try {
-        const [stockInRes, stockOutRes, expensesRes] = await Promise.all([
+        const [stockInSettled, expensesSettled] = await Promise.allSettled([
           getStockIn(),
-          getStockOut(),
           getAllExpenses(),
         ]);
 
         if (cancelled) return;
 
-        const stockInList = extractList(stockInRes);
-        const stockOutList = flattenStockOutRecords(extractList(stockOutRes));
-        const expensesList = extractList(expensesRes);
+        const stockInList =
+          stockInSettled.status === 'fulfilled'
+            ? extractList(stockInSettled.value)
+            : [];
+        const expensesList =
+          expensesSettled.status === 'fulfilled'
+            ? extractList(expensesSettled.value)
+            : [];
 
         const stockInActivities = stockInList.map((item, idx) => {
           const qty = getQuantity(item);
@@ -194,23 +141,6 @@ export default function RecentActivities({
             timestamp: parseTimestamp(rawDate),
             icon: Plus,
             bg: 'bg-[#16a34a]',
-          };
-        });
-
-        const stockOutActivities = stockOutList.map((item, idx) => {
-          const qty = getQuantity(item);
-          const name = getProductName(item);
-          const customer = item?.customer || item?.customerName;
-          const amount = getSaleAmount(item);
-          const rawDate = getRawDate(item);
-          const label = customer ? `${qty} ${name} (${customer})` : `${qty} ${name}`;
-          return {
-            id: item?._id || item?.id || `out-${idx}`,
-            title: `Sale: ${label} - ${formatCurrency(amount)}`,
-            time: formatActivityTime(rawDate),
-            timestamp: parseTimestamp(rawDate),
-            icon: ShoppingCart,
-            bg: 'bg-[#2563eb]',
           };
         });
 
@@ -233,15 +163,18 @@ export default function RecentActivities({
           };
         });
 
-        const merged = [
-          ...stockInActivities,
-          ...stockOutActivities,
-          ...expenseActivities,
-        ]
+        const merged = [...stockInActivities, ...expenseActivities]
           .sort((a, b) => b.timestamp - a.timestamp)
           .slice(0, limit);
 
         setActivities(merged);
+
+        if (
+          stockInSettled.status === 'rejected' &&
+          expensesSettled.status === 'rejected'
+        ) {
+          setErrorMsg('Recent activities lama soo rari karin.');
+        }
       } catch (err) {
         console.error('Failed to load recent activities:', err);
         if (!cancelled) {
@@ -287,7 +220,7 @@ export default function RecentActivities({
       ) : (
         <div className="space-y-4">
           {activities.map((item, idx) => {
-            const Icon = item.icon || Clock;
+            const Icon = item.icon || ShoppingCart;
             return (
               <div
                 key={item.id || idx}

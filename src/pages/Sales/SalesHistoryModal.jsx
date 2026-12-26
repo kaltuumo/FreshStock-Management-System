@@ -1,10 +1,9 @@
 import React, { useState } from 'react';
 import { History, X, Pencil, Trash2 } from 'lucide-react';
-import { getStockOut } from '../../api/stockOutApi';
-import UpdateStockOutModal from './UpdateStockOutModal';
-import DeleteStockOutModal from './DeleteStockOutModal';
+import { getSales } from '../../api/salesApi';
+import UpdateSalesModal from './UpdateSalesModal';
+import DeleteSalesModal from './DeleteSalesModal';
 
-// Helper: Ka soo saar magaca customer-ka si kasta oo backend-ku u soo diro
 const getCustomerName = (item) => {
   if (item.customerName) return item.customerName;
   if (item.customer && typeof item.customer === 'string') return item.customer;
@@ -41,7 +40,7 @@ export default function SalesHistoryModal({
       await onRefresh();
       return;
     }
-    const res = await getStockOut('/all-stockout');
+    const res = await getSales('/all-sales');
     const rawList = Array.isArray(res?.data) ? res.data : [];
     const normalized = rawList.map((item) => {
       const qty = Number(item.quantity) || 0;
@@ -161,13 +160,13 @@ export default function SalesHistoryModal({
         </div>
       </div>
 
-      <UpdateStockOutModal
+      <UpdateSalesModal
         row={editTarget}
         onClose={() => setEditTarget(null)}
         onUpdated={refreshList}
       />
 
-      <DeleteStockOutModal
+      <DeleteSalesModal
         row={deleteTarget}
         onClose={() => setDeleteTarget(null)}
         onDeleted={async (deletedRow) => {

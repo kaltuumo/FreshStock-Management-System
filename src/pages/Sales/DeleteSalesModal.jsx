@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
 import { AlertTriangle, X } from 'lucide-react';
-import { deleteStockOut } from '../../api/stockOutApi';
+import { deleteSales } from '../../api/salesApi';
 
-export default function DeleteStockOutModal({
+export default function DeleteSalesModal({
   row,
   onClose,
   onDeleted,
@@ -23,7 +23,7 @@ export default function DeleteStockOutModal({
     setDeleting(true);
     setError('');
     try {
-      await deleteStockOut(`/delete-stockout/${docId}`);
+      await deleteSales(`/delete-sales/${docId}`);
       await onDeleted?.(row);
       onClose();
     } catch (err) {

@@ -1,9 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Trophy } from 'lucide-react';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts';
-import { getAllExpenses } from '../../api/expensesApi'; // U waafaji magaca faylkaaga
+import { getAllExpenses } from '../../api/expensesApi';
 import { getStockIn } from '../../api/StockInApi';
-import { getStockOut } from '../../api/stockOutApi';
 
 const toSafeNumber = (val, fallback = 0) => {
   if (typeof val === 'number') return Number.isFinite(val) ? val : fallback;
@@ -32,7 +31,6 @@ const extractList = (payload) => {
   if (Array.isArray(payload?.result)) return payload.result;
   if (Array.isArray(payload?.expenses)) return payload.expenses;
   if (Array.isArray(payload?.stockIns)) return payload.stockIns;
-  if (Array.isArray(payload?.stockOuts)) return payload.stockOuts;
   return [];
 };
 
@@ -53,54 +51,6 @@ const getExpenseAmount = (item) =>
       0,
     0
   );
-
-const flattenStockOutRecords = (items) => {
-  const rows = [];
-  for (const item of items) {
-    if (!item || typeof item !== 'object') continue;
-
-    const nested =
-      (Array.isArray(item.sales) && item.sales) ||
-      (Array.isArray(item.salesHistory) && item.salesHistory) ||
-      (Array.isArray(item.history) && item.history) ||
-      (Array.isArray(item.records) && item.records) ||
-      (Array.isArray(item.items) && item.items) ||
-      null;
-
-    if (nested && nested.length > 0) {
-      for (const entry of nested) {
-        if (!entry || typeof entry !== 'object') continue;
-        rows.push({ ...item, ...entry });
-      }
-    } else {
-      rows.push(item);
-    }
-  }
-  return rows;
-};
-
-const getSaleAmount = (item) => {
-  const direct =
-    item?.total ??
-    item?.totalAmount ??
-    item?.totalPrice ??
-    item?.saleTotal ??
-    item?.grandTotal ??
-    item?.amount ??
-    item?.price ??
-    item?.subtotal;
-
-  if (direct !== undefined && direct !== null && String(direct).trim() !== '') {
-    return toSafeNumber(direct, 0);
-  }
-
-  const qty = getQuantity(item);
-  const unit = toSafeNumber(
-    item?.unit ?? item?.unitPrice ?? item?.rate ?? 0,
-    0
-  );
-  return qty * unit;
-};
 
 export default function ProfitSummary({
   data,
@@ -148,39 +98,36 @@ export default function ProfitSummary({
       setSummary((prev) => ({ ...prev, loading: true, errorMsg: '' }));
 
       try {
-        const [expensesRes, stockInRes, stockOutRes] = await Promise.all([
+        const [expensesSettled, stockInSettled] = await Promise.allSettled([
           getAllExpenses(),
           getStockIn(),
-          getStockOut(),
         ]);
 
         if (cancelled) return;
 
-        const expensesList = extractList(expensesRes);
-        const stockInList = extractList(stockInRes);
-        const stockOutRows = flattenStockOutRecords(extractList(stockOutRes));
+        const expensesList =
+          expensesSettled.status === 'fulfilled'
+            ? extractList(expensesSettled.value)
+            : [];
+        const stockInList =
+          stockInSettled.status === 'fulfilled'
+            ? extractList(stockInSettled.value)
+            : [];
 
         const expenses = expensesList.reduce(
           (sum, item) => sum + getExpenseAmount(item),
           0
         );
-        const sales = stockOutRows.reduce(
-          (sum, item) => sum + getSaleAmount(item),
-          0
-        );
+        const sales = toSafeNumber(salesTotal, 0);
 
         const totalStockInQty = stockInList.reduce(
-          (sum, item) => sum + getQuantity(item),
-          0
-        );
-        const totalStockOutQty = stockOutRows.reduce(
           (sum, item) => sum + getQuantity(item),
           0
         );
         const computedCurrentStock =
           currentStock !== undefined
             ? toSafeNumber(currentStock, 0)
-            : totalStockInQty - totalStockOutQty;
+            : totalStockInQty;
 
         const computedNetProfit = sales - expenses;
 
@@ -190,7 +137,11 @@ export default function ProfitSummary({
           currentStock: computedCurrentStock,
           netProfit: computedNetProfit,
           loading: false,
-          errorMsg: '',
+          errorMsg:
+            expensesSettled.status === 'rejected' &&
+            stockInSettled.status === 'rejected'
+              ? 'Xogta Profit Summary lama soo rari karin.'
+              : '',
         });
       } catch (err) {
         console.error('Failed to load profit summary:', err);
@@ -210,12 +161,20 @@ export default function ProfitSummary({
     };
   }, [hasExternalSummary, salesTotal, expensesTotal, currentStock, netProfit]);
 
-  const chartData = hasExternalSummary
+  const rawChartData = hasExternalSummary
     ? data
     : [
         { name: 'Sales', value: summary.sales, color: '#16a34a' },
         { name: 'Expenses', value: summary.expenses, color: '#4ade80' },
       ];
+
+  const hasChartValues = rawChartData.some(
+    (item) => toSafeNumber(item?.value, 0) > 0
+  );
+
+  const chartData = hasChartValues
+    ? rawChartData
+    : [{ name: 'No Data', value: 1, color: '#e5e7eb' }];
 
   const displayNetProfit = summary.loading
     ? '...'
@@ -265,7 +224,13 @@ export default function ProfitSummary({
                   <Cell key={`cell-${index}`} fill={entry.color} />
                 ))}
               </Pie>
-              <Tooltip formatter={(val) => formatCurrency(val)} />
+              <Tooltip
+                formatter={(val, _name, props) =>
+                  props?.payload?.name === 'No Data'
+                    ? '$0'
+                    : formatCurrency(val)
+                }
+              />
             </PieChart>
           </ResponsiveContainer>
           <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
