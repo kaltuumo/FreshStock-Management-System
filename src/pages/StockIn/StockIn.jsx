@@ -4,6 +4,7 @@ import Topbar from '../../components/Topbar';
 import StockInHistoryModal from './StockInHistory';
 import { getStockIn, postStockIn } from '../../api/StockInApi';
 import { getAllSuppliers } from '../../api/suppliersApi';
+import { getAllCategories } from '../../api/categoriesApi';
 import {
   Plus,
   History,
@@ -12,10 +13,14 @@ import {
   RotateCcw,
   CheckCircle2,
   X,
+  Search,
+  RefreshCw,
 } from 'lucide-react';
 
 const initialForm = {
   supplierId: '',
+  categoryId: '',
+  category: '',
   itemCode: 'AVO-01',
   quantity: '100',
   unitPrice: '1.00',
@@ -39,6 +44,7 @@ const normalizeStockIn = (item) => {
     id: item._id || item.id || Date.now(),
     _id: item._id || item.id,
     itemName: item.itemName || 'Avocado',
+    category: item.category || 'Fruits',
     itemCode: item.itemCode || 'AVO-01',
     supplier: supplierLabel,
     quantity: qty,
@@ -55,13 +61,16 @@ export default function StockIn() {
 
   const [form, setForm] = useState(initialForm);
   const [suppliers, setSuppliers] = useState([]);
+  const [categories, setCategories] = useState([]);
   const [loadingSuppliers, setLoadingSuppliers] = useState(true);
+  const [loadingCategories, setLoadingCategories] = useState(true);
 
   const [history, setHistory] = useState([]);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [savedToast, setSavedToast] = useState('');
+  const [search, setSearch] = useState('');
 
   const loadSuppliers = useCallback(async () => {
     setLoadingSuppliers(true);
@@ -72,6 +81,21 @@ export default function StockIn() {
       setSuppliers([]);
     } finally {
       setLoadingSuppliers(false);
+    }
+  }, []);
+
+  const loadCategories = useCallback(async () => {
+    setLoadingCategories(true);
+    try {
+      const list = await getAllCategories();
+      const valid = (Array.isArray(list) ? list : []).filter(
+        (cat) => (cat?._id || cat?.id) && cat?.name
+      );
+      setCategories(valid);
+    } catch {
+      setCategories([]);
+    } finally {
+      setLoadingCategories(false);
     }
   }, []);
 
@@ -90,8 +114,9 @@ export default function StockIn() {
 
   useEffect(() => {
     loadSuppliers();
+    loadCategories();
     loadHistory();
-  }, [loadSuppliers, loadHistory]);
+  }, [loadSuppliers, loadCategories, loadHistory]);
 
   const totalAmount = useMemo(() => {
     const qty = parseFloat(form.quantity) || 0;
@@ -99,13 +124,59 @@ export default function StockIn() {
     return (qty * price).toFixed(2);
   }, [form.quantity, form.unitPrice]);
 
+  const filteredHistory = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return history;
+    return history.filter((row) =>
+      [
+        row.date,
+        row.supplier,
+        row.category,
+        row.itemName,
+        row.itemCode,
+        row.remarks,
+      ]
+        .filter(Boolean)
+        .some((val) => String(val).toLowerCase().includes(q))
+    );
+  }, [history, search]);
+
+  const listStats = useMemo(() => {
+    const totalQty = filteredHistory.reduce(
+      (sum, row) => sum + (Number(row.quantity) || 0),
+      0
+    );
+    const totalValue = filteredHistory.reduce(
+      (sum, row) => sum + (Number(row.totalAmount) || 0),
+      0
+    );
+    return { totalQty, totalValue };
+  }, [filteredHistory]);
+
   const handleChange = (field, value) => {
     setForm((prev) => ({ ...prev, [field]: value }));
+  };
+
+  const handleCategorySelect = (selectedId) => {
+    const found = categories.find(
+      (cat) => String(cat._id || cat.id) === String(selectedId)
+    );
+    if (!found) {
+      setForm((prev) => ({ ...prev, categoryId: '', category: '' }));
+      return;
+    }
+    setForm((prev) => ({
+      ...prev,
+      categoryId: found._id || found.id,
+      category: found.name,
+    }));
   };
 
   const handleReset = () => {
     setForm({
       supplierId: '',
+      categoryId: '',
+      category: '',
       itemCode: 'AVO-01',
       quantity: '',
       unitPrice: '',
@@ -120,8 +191,8 @@ export default function StockIn() {
     const qty = parseFloat(form.quantity) || 0;
     const price = parseFloat(form.unitPrice) || 0;
 
-    if (!form.supplierId || qty <= 0 || price <= 0) {
-      setSavedToast('Fadlan dooro Supplier, Quantity iyo Unit Price.');
+    if (!form.supplierId || !form.category || qty <= 0 || price <= 0) {
+      setSavedToast('Fadlan dooro Supplier, Category, Quantity iyo Unit Price.');
       setTimeout(() => setSavedToast(''), 3000);
       return;
     }
@@ -136,9 +207,9 @@ export default function StockIn() {
     try {
       await postStockIn(
         {
-          itemName: 'Avocado',
+          itemName: form.category,
           itemCode: (form.itemCode || 'AVO-01').trim(),
-          category: 'Fruits',
+          category: form.category,
           unit: 'pcs',
           supplierId: form.supplierId,
           supplierName: supplierLabel,
@@ -151,7 +222,7 @@ export default function StockIn() {
         },
         '/create-stockin'
       );
-      setSavedToast(`Stock In saved: +${qty} avocados ($${totalAmount})`);
+      setSavedToast(`Stock In saved: +${qty} ${form.category} ($${totalAmount})`);
       await loadHistory();
     } catch (err) {
       setSavedToast(`Error: ${err.message || 'Failed to save'}`);
@@ -273,6 +344,36 @@ export default function StockIn() {
                   </select>
                 </div>
 
+                {/* Category (Small / Large / Type) */}
+                <div>
+                  <label className="block text-xs font-bold text-gray-800 mb-1.5">
+                    Category (Small / Large) <span className="text-red-500">*</span>
+                  </label>
+                  <select
+                    value={form.categoryId}
+                    onChange={(e) => handleCategorySelect(e.target.value)}
+                    disabled={loadingCategories}
+                    required
+                    className="w-full bg-white border border-gray-300 rounded-xl px-3.5 py-2.5 text-sm text-gray-800 outline-none focus:ring-2 focus:ring-[#16a34a]/30 focus:border-[#16a34a] disabled:opacity-60"
+                  >
+                    <option value="">
+                      {loadingCategories
+                        ? 'Loading categories...'
+                        : categories.length > 0
+                          ? 'Select Category (e.g. Small, Large)'
+                          : 'No categories found'}
+                    </option>
+                    {categories.map((cat) => {
+                      const id = cat._id || cat.id;
+                      return (
+                        <option key={id} value={id}>
+                          {cat.name}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+
                 {/* Item Code */}
                 <div>
                   <label className="block text-xs font-bold text-gray-800 mb-1.5">
@@ -335,7 +436,7 @@ export default function StockIn() {
                 </div>
 
                 {/* Date */}
-                <div>
+                <div className="sm:col-span-2">
                   <label className="block text-xs font-bold text-gray-800 mb-1.5">
                     Date <span className="text-red-500">*</span>
                   </label>
@@ -395,6 +496,113 @@ export default function StockIn() {
             </div>
           </div>
         </form>
+
+        {/* STOCK IN LIST TABLE */}
+        <div className="mt-6 bg-white rounded-2xl border border-gray-200/90 shadow-sm overflow-hidden">
+          <div className="px-5 py-4 border-b border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h3 className="text-lg font-extrabold text-[#072916]">
+                Stock In List
+              </h3>
+              <p className="text-xs text-gray-500 mt-0.5">
+                {filteredHistory.length} records · Total Qty:{' '}
+                <span className="font-bold text-gray-800">
+                  {listStats.totalQty.toLocaleString()} pcs
+                </span>{' '}
+                · Total Value:{' '}
+                <span className="font-bold text-[#16a34a]">
+                  ${listStats.totalValue.toFixed(2)}
+                </span>
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2.5">
+              <div className="relative w-full sm:w-64">
+                <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search supplier, category..."
+                  className="w-full pl-9 pr-3 py-2 text-sm border border-gray-200 rounded-xl outline-none focus:ring-2 focus:ring-[#16a34a]/20 focus:border-[#16a34a]"
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={loadHistory}
+                disabled={loading}
+                className="inline-flex items-center gap-1.5 bg-white border border-gray-200 hover:bg-gray-50 text-gray-700 font-semibold text-xs sm:text-sm px-3 py-2 rounded-xl transition cursor-pointer disabled:opacity-60 shrink-0"
+              >
+                <RefreshCw
+                  className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`}
+                />
+                <span>Refresh</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            {loading ? (
+              <p className="text-center text-sm text-gray-500 py-10">
+                Soo raraya Stock In list...
+              </p>
+            ) : filteredHistory.length === 0 ? (
+              <p className="text-center text-sm text-gray-500 py-10">
+                Weli wax Stock In ah lama helin.
+              </p>
+            ) : (
+              <table className="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr className="border-b border-gray-100 bg-gray-50/70 text-[11px] font-bold uppercase tracking-wider text-gray-500">
+                    <th className="py-3 px-5">Date</th>
+                    <th className="py-3 px-5">Supplier</th>
+                    <th className="py-3 px-5">Category / Item</th>
+                    <th className="py-3 px-5">Qty</th>
+                    <th className="py-3 px-5">Unit Price</th>
+                    <th className="py-3 px-5">Total</th>
+                    <th className="py-3 px-5">Remarks</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {filteredHistory.map((row) => (
+                    <tr
+                      key={row._id || row.id}
+                      className="hover:bg-gray-50/60 transition"
+                    >
+                      <td className="py-3.5 px-5 text-gray-700 whitespace-nowrap">
+                        {row.date || '-'}
+                      </td>
+                      <td className="py-3.5 px-5 font-semibold text-gray-900 whitespace-nowrap">
+                        {row.supplier || '-'}
+                      </td>
+                      <td className="py-3.5 px-5 whitespace-nowrap">
+                        <p className="font-bold text-gray-900">
+                          {row.category || row.itemName || 'Avocado'}
+                        </p>
+                        <p className="text-xs text-gray-400">
+                          {row.itemCode || 'AVO-01'}
+                        </p>
+                      </td>
+                      <td className="py-3.5 px-5 font-semibold text-[#16a34a] whitespace-nowrap">
+                        +{Number(row.quantity).toLocaleString()} pcs
+                      </td>
+                      <td className="py-3.5 px-5 text-gray-600 whitespace-nowrap">
+                        ${row.unitPrice}
+                      </td>
+                      <td className="py-3.5 px-5 font-extrabold text-gray-900 whitespace-nowrap">
+                        ${row.totalAmount}
+                      </td>
+                      <td className="py-3.5 px-5 text-gray-500 max-w-[220px] truncate">
+                        {row.remarks || '-'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </div>
       </div>
 
       {/* Stock In History Modal */}

@@ -9,11 +9,13 @@ import {
 import { getStockIn } from '../../api/StockInApi';
 import stockOutApi from '../../api/stockOutApi';
 import { getSales } from '../../api/salesApi';
+import { returnsApi } from '../../api/returnsApi';
 
 const DEFAULT_STATS = {
   totalStockIn: 0,
   totalStockOut: 0,
   totalSalesQty: 0,
+  totalReturnsQty: 0,
   currentStock: 0,
   totalSales: 0,
   todaysSales: 0,
@@ -51,6 +53,7 @@ const extractList = (payload, keys = []) => {
   if (Array.isArray(payload.result)) return payload.result;
   if (Array.isArray(payload.sales)) return payload.sales;
   if (Array.isArray(payload.stockOuts)) return payload.stockOuts;
+  if (Array.isArray(payload.returns)) return payload.returns;
   return [];
 };
 
@@ -121,11 +124,13 @@ export default function StateCard({
         stockOutListResult,
         stockOutStatsResult,
         salesResult,
+        returnsResult,
       ] = await Promise.allSettled([
         getStockIn(),
         stockOutApi.getAll(),
         stockOutApi.getStatistics(),
         getSales(),
+        returnsApi.getAllReturns(),
       ]);
 
       if (cancelled) return;
@@ -195,7 +200,7 @@ export default function StateCard({
 
       if (salesResult.status === 'fulfilled') {
         salesPayload = salesResult.value;
-        salesList = extractList(salesPayload, ['sales', 'history']).filter(
+        salesList = extractList(salesPayload, ['sales', 'items']).filter(
           (row) => String(row?.status || '').toLowerCase() !== 'cancelled'
         );
         hasSalesApiData = salesList.length > 0;
@@ -206,84 +211,99 @@ export default function StateCard({
 
       const historyList = Array.isArray(salesHistory)
         ? salesHistory.filter(
-            (item) => String(item?.status || '').toLowerCase() !== 'cancelled'
+            (row) => String(row?.status || '').toLowerCase() !== 'cancelled'
           )
         : [];
 
-      const salesApiStats = salesPayload?.stats || salesPayload?.data?.stats || {};
+      const effectiveSalesList = hasSalesApiData ? salesList : historyList;
 
-      const computedSalesQty = salesList.reduce(
+      const computedSalesQty = effectiveSalesList.reduce(
         (sum, row) => sum + getQuantity(row),
         0
       );
-      const historySalesQty = historyList.reduce(
-        (sum, item) => sum + getQuantity(item),
-        0
-      );
 
-      const resolvedSalesQty = hasSalesApiData
-        ? computedSalesQty
-        : historySalesQty > 0
-          ? historySalesQty
-          : toSafeNumber(
-              salesApiStats.totalSalesQty ??
-                salesApiStats.totalQuantity ??
-                externalStats?.totalSalesQty,
-              0
-            );
-
-      // Current Stock = Total Stock In - Total Stock Out - Total Sales (Qty)
-      const currentStock = Math.max(
-        0,
-        resolvedStockIn - resolvedStockOutQty - resolvedSalesQty
-      );
-
-      const computedTotalSales = salesList.reduce(
+      const computedTotalSales = effectiveSalesList.reduce(
         (sum, row) => sum + getAmount(row),
         0
       );
-      const historyTotalSales = historyList.reduce(
-        (sum, item) => sum + getAmount(item),
-        0
+
+      const todayStr = getMogadishuDate(new Date());
+      const computedTodaysSales = effectiveSalesList.reduce((sum, row) => {
+        const rowDate =
+          row?.date && /^\d{4}-\d{2}-\d{2}$/.test(String(row.date).trim())
+            ? String(row.date).trim()
+            : getMogadishuDate(row?.createdAt || row?.date);
+        return rowDate === todayStr ? sum + getAmount(row) : sum;
+      }, 0);
+
+      const apiSalesStats = salesPayload?.stats || {};
+      const resolvedSalesQty = hasSalesApiData
+        ? computedSalesQty
+        : historyList.length > 0
+          ? computedSalesQty
+          : toSafeNumber(
+              apiSalesStats.totalQuantity ?? externalStats?.totalSalesQty,
+              0
+            );
+
+      const resolvedTotalSales = hasSalesApiData
+        ? computedTotalSales
+        : historyList.length > 0
+          ? computedTotalSales
+          : toSafeNumber(
+              apiSalesStats.totalSales ?? externalStats?.totalSales,
+              0
+            );
+
+      const resolvedTodaysSales = hasSalesApiData
+        ? computedTodaysSales
+        : historyList.length > 0
+          ? computedTodaysSales
+          : toSafeNumber(
+              apiSalesStats.todaySales ??
+                apiSalesStats.todaysSales ??
+                externalStats?.todaysSales,
+              0
+            );
+
+      // 3) Returns (Customer returns deducted from Current Stock)
+      let totalReturnsQty = 0;
+      if (returnsResult.status === 'fulfilled') {
+        const returnsList = extractList(returnsResult.value, ['returns']);
+        totalReturnsQty = returnsList
+          .filter(
+            (row) =>
+              String(row?.type || '').toLowerCase() === 'customer' &&
+              String(row?.status || '').toLowerCase() !== 'rejected' &&
+              String(row?.status || '').toLowerCase() !== 'cancelled'
+          )
+          .reduce((sum, row) => sum + getQuantity(row), 0);
+      } else {
+        console.error('Returns API Error:', returnsResult.reason);
+      }
+
+      // Current Stock = Stock In - Stock Out - Sales Qty - Customer Returns Qty
+      const currentStock = Math.max(
+        0,
+        resolvedStockIn -
+          resolvedStockOutQty -
+          resolvedSalesQty -
+          totalReturnsQty
       );
-
-      const resolvedTotalSales =
-        salesApiStats.totalSales !== undefined
-          ? toSafeNumber(salesApiStats.totalSales, computedTotalSales)
-          : hasSalesApiData
-            ? computedTotalSales
-            : historyTotalSales;
-
-      const todayKey = getMogadishuDate(new Date());
-      const computedTodaySales = salesList
-        .filter((row) => {
-          const rowDateKey =
-            row?.createdDate ||
-            row?.updateDate ||
-            getMogadishuDate(row?.createdAt);
-          return rowDateKey === todayKey;
-        })
-        .reduce((sum, row) => sum + getAmount(row), 0);
-
-      const resolvedTodaysSales =
-        salesApiStats.todaySales !== undefined
-          ? toSafeNumber(salesApiStats.todaySales, computedTodaySales)
-          : computedTodaySales;
 
       setStats({
         totalStockIn: resolvedStockIn,
         totalStockOut: resolvedStockOutQty,
         totalSalesQty: resolvedSalesQty,
+        totalReturnsQty,
         currentStock,
         totalSales: resolvedTotalSales,
         todaysSales: resolvedTodaysSales,
       });
 
-      setErrorMsg(
-        hadError && resolvedTotalSales === 0 && resolvedStockIn === 0
-          ? 'Xogta dashboard-ka lama soo rari karin. Fadlan eeg Console (F12).'
-          : ''
-      );
+      if (hadError) {
+        setErrorMsg('Qaar ka mid ah xogta stats-ka lama soo rari karin.');
+      }
       setLoading(false);
     };
 
@@ -291,75 +311,82 @@ export default function StateCard({
     return () => {
       cancelled = true;
     };
-  }, [refreshKey, externalStats, salesHistory]);
+  }, [externalStats, salesHistory, refreshKey]);
 
   const cards = [
     {
-      id: 'stock-in',
-      title: 'Total Stock In',
-      value: formatNumber(stats.totalStockIn),
+      label: 'Total Stock In',
+      value: loading ? '...' : formatNumber(stats.totalStockIn),
       icon: PackagePlus,
-      cardClass: 'bg-[#e3f9ec] border-[#c8f0d8]',
-      iconClass: 'bg-[#16a34a]',
+      bg: 'bg-emerald-600',
     },
     {
-      id: 'stock-out',
-      title: 'Total Stock Out',
-      value: formatNumber(stats.totalStockOut),
+      label: 'Total Stock Out',
+      value: loading ? '...' : formatNumber(stats.totalStockOut),
       icon: PackageMinus,
-      cardClass: 'bg-[#fdeaea] border-[#fad4d4]',
-      iconClass: 'bg-[#ef4444]',
+      bg: 'bg-rose-600',
     },
     {
-      id: 'sales-qty',
-      title: 'Total Sales (Qty)',
-      value: formatNumber(stats.totalSalesQty),
+      label: 'Total Sales Qty',
+      value: loading ? '...' : formatNumber(stats.totalSalesQty),
       icon: ShoppingCart,
-      cardClass: 'bg-[#f3e8ff] border-[#e9d5ff]',
-      iconClass: 'bg-[#9333ea]',
+      bg: 'bg-blue-600',
     },
     {
-      id: 'current-stock',
-      title: 'Current Stock',
-      value: formatNumber(stats.currentStock),
+      label: 'Current Stock',
+      value: loading ? '...' : formatNumber(stats.currentStock),
+      sub:
+        stats.totalReturnsQty > 0
+          ? `-${formatNumber(stats.totalReturnsQty)} returns`
+          : null,
       icon: Box,
-      cardClass: 'bg-[#e8f2ff] border-[#cfe2ff]',
-      iconClass: 'bg-[#2563eb]',
+      bg: 'bg-purple-600',
     },
     {
-      id: 'total-sales',
-      title: 'Total Sales',
-      value: formatCurrency(stats.totalSales),
-      subtitle: `Today: ${formatCurrency(stats.todaysSales)}`,
+      label: 'Total Sales',
+      value: loading ? '...' : formatCurrency(stats.totalSales),
       icon: BadgeDollarSign,
-      cardClass: 'bg-[#fef6dc] border-[#fae9b5]',
-      iconClass: 'bg-[#f59e0b]',
+      bg: 'bg-amber-600',
+    },
+    {
+      label: "Today's Sales",
+      value: loading ? '...' : formatCurrency(stats.todaysSales),
+      icon: BadgeDollarSign,
+      bg: 'bg-teal-600',
     },
   ];
 
   return (
-    <section className="mb-6">
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
-        {cards.map((item) => {
-          const Icon = item.icon;
+    <div className="mb-6">
+      {errorMsg && (
+        <div className="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2 text-xs font-medium text-amber-800">
+          {errorMsg}
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+        {cards.map((card) => {
+          const Icon = card.icon;
           return (
             <div
-              key={item.id}
-              className={`${item.cardClass} rounded-2xl p-5 flex items-center gap-4 shadow-sm border`}
+              key={card.label}
+              className="bg-white rounded-2xl border border-slate-100 p-5 flex items-center gap-4 shadow-sm"
             >
               <div
-                className={`w-12 h-12 rounded-xl ${item.iconClass} text-white flex items-center justify-center shrink-0`}
+                className={`w-12 h-12 rounded-xl ${card.bg} text-white flex items-center justify-center shrink-0`}
               >
                 <Icon className="w-6 h-6" />
               </div>
               <div>
-                <p className="text-xs font-semibold text-gray-700">{item.title}</p>
-                <h3 className="text-2xl font-extrabold text-gray-900 mt-0.5">
-                  {loading ? '...' : item.value}
-                </h3>
-                {item.subtitle && (
-                  <p className="text-[11px] font-medium text-gray-600 mt-0.5">
-                    {loading ? '' : item.subtitle}
+                <p className="text-xs font-semibold text-slate-500">
+                  {card.label}
+                </p>
+                <p className="text-2xl font-extrabold text-slate-900">
+                  {card.value}
+                </p>
+                {card.sub && (
+                  <p className="text-[11px] font-semibold text-rose-600 mt-0.5">
+                    {card.sub}
                   </p>
                 )}
               </div>
@@ -367,10 +394,6 @@ export default function StateCard({
           );
         })}
       </div>
-
-      {errorMsg && (
-        <p className="mt-2 text-xs font-medium text-amber-700">{errorMsg}</p>
-      )}
-    </section>
+    </div>
   );
 }

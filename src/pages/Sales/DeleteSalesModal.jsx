@@ -12,6 +12,8 @@ export default function DeleteSalesModal({
 
   if (!row) return null;
 
+  const displayTotal = row.totalAmount ?? row.amount ?? 0;
+
   const handleConfirmDelete = async (e) => {
     e.preventDefault();
     const docId = row?._id || row?.id;
@@ -23,11 +25,16 @@ export default function DeleteSalesModal({
     setDeleting(true);
     setError('');
     try {
-      await deleteSales(`/delete-sales/${docId}`);
+      await deleteSales(docId);
       await onDeleted?.(row);
       onClose();
     } catch (err) {
-      setError(err?.response?.data?.message || err?.message || 'Delete failed');
+      setError(
+        err?.response?.data?.message ||
+          err?.response?.data?.error ||
+          err?.message ||
+          'Delete failed'
+      );
     } finally {
       setDeleting(false);
     }
@@ -89,7 +96,7 @@ export default function DeleteSalesModal({
             </div>
             <div className="flex justify-between">
               <span className="font-semibold text-slate-500">Total</span>
-              <span className="font-bold text-emerald-700">${row.totalAmount}</span>
+              <span className="font-bold text-emerald-700">${displayTotal}</span>
             </div>
           </div>
 

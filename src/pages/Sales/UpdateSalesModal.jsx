@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { X, Check } from 'lucide-react';
 import { putSales } from '../../api/salesApi';
 
@@ -17,23 +17,32 @@ export default function UpdateSalesModal({
     amountPaid: '',
     remarks: '',
   });
+  const [isManualAmount, setIsManualAmount] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
     if (!row) return;
-    const derivedQty = row.quantity ?? 1;
+
+    const derivedQty = Number(row.quantity ?? 1);
     const derivedUnitPrice =
-      row.unitPrice ?? (row.amount ? Number(row.amount) / (Number(derivedQty) || 1) : '');
+      row.unitPrice !== undefined && row.unitPrice !== null
+        ? Number(row.unitPrice)
+        : row.amount
+          ? Number(row.amount) / (derivedQty || 1)
+          : 0;
+
+    const initialTotal = Number((derivedQty * derivedUnitPrice).toFixed(2));
+    const rowAmount = row.amount !== undefined && row.amount !== null ? Number(row.amount) : initialTotal;
 
     setValues({
       customer: row.customer || '',
-      quantity: String(derivedQty ?? ''),
-      unitPrice: String(derivedUnitPrice ?? ''),
+      quantity: Number.isFinite(derivedQty) ? String(derivedQty) : '1',
+      unitPrice: Number.isFinite(derivedUnitPrice) ? String(derivedUnitPrice) : '0',
       status: row.status || row.paymentStatus || 'Paid',
       method: row.method || 'Cash',
       items: row.items || row.itemName || 'Avocado Stock',
-      amountPaid: String(row.amountPaid ?? row.amount ?? ''),
+      amountPaid: String(rowAmount),
       remarks:
         row.note && row.note !== '-'
           ? row.note
@@ -41,14 +50,65 @@ export default function UpdateSalesModal({
             ? row.remarks
             : '',
     });
+
+    // Haddii row.amount uu ka duwan yahay qty * unitPrice marka la furo, u ogolow manual
+    setIsManualAmount(Math.abs(rowAmount - initialTotal) > 0.01);
     setError('');
   }, [row]);
 
+  const { qty, price, computedTotal } = useMemo(() => {
+    const q = Number(values.quantity);
+    const p = Number(values.unitPrice);
+    const safeQ = Number.isFinite(q) && q > 0 ? q : 0;
+    const safeP = Number.isFinite(p) && p > 0 ? p : 0;
+    return {
+      qty: safeQ,
+      price: safeP,
+      computedTotal: Number((safeQ * safeP).toFixed(2)),
+    };
+  }, [values.quantity, values.unitPrice]);
+
   if (!row) return null;
 
-  const qty = parseFloat(values.quantity) || 0;
-  const price = parseFloat(values.unitPrice) || 0;
-  const previewTotal = (qty * price).toFixed(2);
+  const handleQtyChange = (rawVal) => {
+    const nextQ = Number(rawVal);
+    const safeNextQ = Number.isFinite(nextQ) && nextQ > 0 ? nextQ : 0;
+    const nextTotal = Number((safeNextQ * price).toFixed(2));
+
+    setValues((prev) => ({
+      ...prev,
+      quantity: rawVal,
+      amountPaid: isManualAmount ? prev.amountPaid : String(nextTotal),
+    }));
+  };
+
+  const handleUnitPriceChange = (rawVal) => {
+    const nextP = Number(rawVal);
+    const safeNextP = Number.isFinite(nextP) && nextP > 0 ? nextP : 0;
+    const nextTotal = Number((qty * safeNextP).toFixed(2));
+
+    setValues((prev) => ({
+      ...prev,
+      unitPrice: rawVal,
+      amountPaid: isManualAmount ? prev.amountPaid : String(nextTotal),
+    }));
+  };
+
+  const handleAmountChange = (rawVal) => {
+    setIsManualAmount(rawVal.trim() !== '');
+    setValues((prev) => ({
+      ...prev,
+      amountPaid: rawVal,
+    }));
+  };
+
+  const handleRecalculateFromQtyPrice = () => {
+    setIsManualAmount(false);
+    setValues((prev) => ({
+      ...prev,
+      amountPaid: String(computedTotal),
+    }));
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -67,36 +127,40 @@ export default function UpdateSalesModal({
 
     setSaving(true);
     setError('');
+
     try {
-      const computedAmount =
-        values.amountPaid === ''
-          ? Number(previewTotal)
-          : Number(values.amountPaid);
+      const parsedAmount =
+        values.amountPaid === '' ? computedTotal : Number(values.amountPaid);
+
+      const finalAmount = Number.isFinite(parsedAmount) ? parsedAmount : computedTotal;
 
       const payload = {
         customer: customerName,
         quantity: qty,
         unitPrice: price,
-        amount: computedAmount,
+        amount: finalAmount,
         method: ['Cash', 'Mobile', 'Card'].includes(values.method)
           ? values.method
           : 'Cash',
-        items: values.items.trim() || 'Avocado Stock',
+        items: values.items.trim() || 'Fresh Avocado',
         status: ['Paid', 'Partial', 'Pending', 'Cancelled'].includes(values.status)
           ? values.status
           : 'Paid',
         note: values.remarks.trim(),
       };
 
-      if (row.customerId) {
-        payload.customerId = row.customerId;
-      }
+      const res = await putSales(docId, payload);
+      const updatedDoc = res?.result ?? res?.data ?? res;
 
-      await putSales(docId, payload);
-      await onUpdated?.();
+      await onUpdated?.(updatedDoc);
       onClose();
     } catch (err) {
-      setError(err?.response?.data?.message || err?.message || 'Update failed');
+      setError(
+        err?.response?.data?.message ||
+          err?.response?.data?.error ||
+          err?.message ||
+          'Update failed'
+      );
     } finally {
       setSaving(false);
     }
@@ -165,46 +229,51 @@ export default function UpdateSalesModal({
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">
-                Quantity *
-              </label>
-              <input
-                type="number"
-                min="1"
-                step="1"
-                value={values.quantity}
-                onChange={(e) =>
-                  setValues((p) => ({ ...p, quantity: e.target.value }))
-                }
-                className="w-full border border-slate-200 rounded-xl px-3 py-2 outline-none focus:ring-2 focus:ring-emerald-500/20"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
-                Unit Price *
+                Quantity (pcs) *
               </label>
               <input
                 type="number"
                 min="0.01"
-                step="0.01"
-                value={values.unitPrice}
-                onChange={(e) =>
-                  setValues((p) => ({ ...p, unitPrice: e.target.value }))
-                }
+                step="any"
+                value={values.quantity}
+                onChange={(e) => handleQtyChange(e.target.value)}
                 className="w-full border border-slate-200 rounded-xl px-3 py-2 outline-none focus:ring-2 focus:ring-emerald-500/20"
               />
             </div>
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">
-                Amount ($)
+                Unit Price ($) *
               </label>
               <input
                 type="number"
+                min="0.01"
+                step="any"
+                value={values.unitPrice}
+                onChange={(e) => handleUnitPriceChange(e.target.value)}
+                className="w-full border border-slate-200 rounded-xl px-3 py-2 outline-none focus:ring-2 focus:ring-emerald-500/20"
+              />
+            </div>
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-xs font-bold text-slate-700">
+                  Amount ($)
+                </label>
+                {isManualAmount && (
+                  <button
+                    type="button"
+                    onClick={handleRecalculateFromQtyPrice}
+                    className="text-[11px] font-semibold text-emerald-700 hover:underline cursor-pointer"
+                  >
+                    Auto
+                  </button>
+                )}
+              </div>
+              <input
+                type="number"
                 min="0"
-                step="0.01"
+                step="any"
                 value={values.amountPaid}
-                onChange={(e) =>
-                  setValues((p) => ({ ...p, amountPaid: e.target.value }))
-                }
+                onChange={(e) => handleAmountChange(e.target.value)}
                 className="w-full border border-slate-200 rounded-xl px-3 py-2 outline-none focus:ring-2 focus:ring-emerald-500/20"
               />
             </div>
@@ -262,7 +331,7 @@ export default function UpdateSalesModal({
 
           <div className="flex items-center justify-between pt-2 border-t border-slate-100">
             <span className="text-xs font-bold text-slate-600">
-              Preview Total: ${previewTotal}
+              Preview Total (pcs × 0.5): ${computedTotal.toFixed(2)}
             </span>
             <div className="flex items-center gap-2">
               <button

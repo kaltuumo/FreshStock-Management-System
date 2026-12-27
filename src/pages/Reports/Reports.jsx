@@ -2,11 +2,19 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import axios from 'axios';
 import Sidebar from '../../components/Sidebar';
 import Topbar from '../../components/Topbar';
+import { returnsApi } from '../../api/returnsApi';
+import { stockAdjustmentsApi } from '../../api/stockAdjustmentsApi';
+import { getAllUsers } from '../../api/usersApi';
+import { getAllCategories } from '../../api/categoriesApi';
 import {
   ShoppingCart,
   Package,
   Wallet,
   TrendingUp,
+  RotateCcw,
+  Users,
+  SlidersHorizontal,
+  Tags,
   Download,
   ChevronDown,
   RefreshCw,
@@ -43,6 +51,19 @@ function formatDate(item) {
   );
 }
 
+function extractArray(payload, keys = []) {
+  if (Array.isArray(payload)) return payload;
+  if (!payload || typeof payload !== 'object') return [];
+  for (const key of keys) {
+    if (Array.isArray(payload[key])) return payload[key];
+    if (Array.isArray(payload?.data?.[key])) return payload.data[key];
+  }
+  if (Array.isArray(payload.data)) return payload.data;
+  if (Array.isArray(payload?.data?.data)) return payload.data.data;
+  if (Array.isArray(payload.result)) return payload.result;
+  return [];
+}
+
 export default function Reports() {
   const [activeTab, setActiveTab] = useState('reports');
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -54,6 +75,10 @@ export default function Reports() {
   const [stockOutList, setStockOutList] = useState([]);
   const [expensesList, setExpensesList] = useState([]);
   const [customersList, setCustomersList] = useState([]);
+  const [returnsList, setReturnsList] = useState([]);
+  const [usersList, setUsersList] = useState([]);
+  const [adjustmentsList, setAdjustmentsList] = useState([]);
+  const [categoriesList, setCategoriesList] = useState([]);
   const [profitLossList, setProfitLossList] = useState([]);
   const [liveProfitLoss, setLiveProfitLoss] = useState({
     totalRevenue: 0,
@@ -75,6 +100,10 @@ export default function Reports() {
         stockOutRes,
         expensesRes,
         customersRes,
+        returnsRes,
+        usersRes,
+        adjustmentsRes,
+        categoriesRes,
         livePlRes,
         allPlRes,
       ] = await Promise.allSettled([
@@ -82,6 +111,10 @@ export default function Reports() {
         apiClient.get('/stockout/all-stockout'),
         apiClient.get('/expenses/all-expenses'),
         apiClient.get('/customers/all-customers'),
+        returnsApi.getAllReturns(),
+        getAllUsers(),
+        stockAdjustmentsApi.getAllAdjustments(),
+        getAllCategories(),
         apiClient.get('/profitloss/calculate-live'),
         apiClient.get('/profitloss/all-profitloss'),
       ]);
@@ -89,31 +122,53 @@ export default function Reports() {
       const failed = [];
 
       if (stockInRes.status === 'fulfilled') {
-        const rows = stockInRes.value.data?.data;
-        setStockInList(Array.isArray(rows) ? rows : []);
+        setStockInList(extractArray(stockInRes.value.data, ['stockIns']));
       } else {
         failed.push('Stock In');
       }
 
       if (stockOutRes.status === 'fulfilled') {
-        const rows = stockOutRes.value.data?.data;
-        setStockOutList(Array.isArray(rows) ? rows : []);
+        setStockOutList(extractArray(stockOutRes.value.data, ['stockOuts']));
       } else {
         failed.push('Stock Out');
       }
 
       if (expensesRes.status === 'fulfilled') {
-        const rows = expensesRes.value.data?.data;
-        setExpensesList(Array.isArray(rows) ? rows : []);
+        setExpensesList(extractArray(expensesRes.value.data, ['expenses']));
       } else {
         failed.push('Expenses');
       }
 
       if (customersRes.status === 'fulfilled') {
-        const rows = customersRes.value.data?.data;
-        setCustomersList(Array.isArray(rows) ? rows : []);
+        setCustomersList(extractArray(customersRes.value.data, ['customers']));
       } else {
         failed.push('Customers');
+      }
+
+      if (returnsRes.status === 'fulfilled') {
+        setReturnsList(extractArray(returnsRes.value, ['returns']));
+      } else {
+        failed.push('Returns');
+      }
+
+      if (usersRes.status === 'fulfilled') {
+        setUsersList(extractArray(usersRes.value, ['users']));
+      } else {
+        failed.push('Users');
+      }
+
+      if (adjustmentsRes.status === 'fulfilled') {
+        setAdjustmentsList(
+          extractArray(adjustmentsRes.value, ['adjustments', 'stockAdjustments'])
+        );
+      } else {
+        failed.push('Stock Adjustments');
+      }
+
+      if (categoriesRes.status === 'fulfilled') {
+        setCategoriesList(extractArray(categoriesRes.value, ['categories']));
+      } else {
+        failed.push('Categories');
       }
 
       if (livePlRes.status === 'fulfilled') {
@@ -130,8 +185,7 @@ export default function Reports() {
       }
 
       if (allPlRes.status === 'fulfilled') {
-        const rows = allPlRes.value.data?.data;
-        setProfitLossList(Array.isArray(rows) ? rows : []);
+        setProfitLossList(extractArray(allPlRes.value.data, ['profitLoss']));
       }
 
       if (failed.length > 0) {
@@ -185,11 +239,25 @@ export default function Reports() {
       0
     );
 
-    // Net Profit = Total Sales - Total Expenses
     const netProfit = totalSales - totalExpenses;
 
     const totalDue = customersList.reduce(
       (s, r) => s + (parseFloat(r.totalDue) || 0),
+      0
+    );
+
+    const totalReturnsQty = returnsList.reduce(
+      (s, r) => s + (Number(r.qty ?? r.quantity) || 0),
+      0
+    );
+
+    const totalAdjustQty = adjustmentsList.reduce(
+      (s, r) => s + (Number(r.qty ?? r.quantity ?? r.adjustmentQty) || 0),
+      0
+    );
+
+    const totalCategoryItems = categoriesList.reduce(
+      (s, r) => s + (Number(r.items ?? r.itemCount) || 0),
       0
     );
 
@@ -286,6 +354,70 @@ export default function Reports() {
             : []),
         ],
       },
+      returns: {
+        id: 'returns',
+        title: 'Returns Report',
+        description: 'Customer and supplier returned items.',
+        icon: RotateCcw,
+        iconBox: 'bg-[#e11d48] text-white shadow-sm',
+        summary: `${returnsList.length} returns · Qty: ${totalReturnsQty}`,
+        headers: ['Date', 'Return No.', 'Type', 'Product', 'Qty', 'Status'],
+        rows: returnsList.map((r) => [
+          formatDate(r),
+          r.returnNo || '-',
+          r.type || '-',
+          r.product || '-',
+          r.qty ?? r.quantity ?? 0,
+          r.status || 'Pending',
+        ]),
+      },
+      users: {
+        id: 'users',
+        title: 'Users Report',
+        description: 'System users, roles and account status.',
+        icon: Users,
+        iconBox: 'bg-[#0284c7] text-white shadow-sm',
+        summary: `${usersList.length} users`,
+        headers: ['Name', 'Email', 'Phone', 'Role', 'Status'],
+        rows: usersList.map((r) => [
+          r.fullName || r.fullname || r.name || '-',
+          r.email || '-',
+          r.phone || '-',
+          r.role || 'User',
+          r.status || 'Active',
+        ]),
+      },
+      adjustments: {
+        id: 'adjustments',
+        title: 'Stock Adjustments Report',
+        description: 'Manual stock additions, deductions and reasons.',
+        icon: SlidersHorizontal,
+        iconBox: 'bg-[#4f46e5] text-white shadow-sm',
+        summary: `${adjustmentsList.length} adjustments · Qty: ${totalAdjustQty}`,
+        headers: ['Date', 'Type', 'Product', 'Qty', 'Reason'],
+        rows: adjustmentsList.map((r) => [
+          formatDate(r),
+          r.type || r.adjustmentType || '-',
+          r.product || r.itemName || r.items || '-',
+          r.qty ?? r.quantity ?? r.adjustmentQty ?? 0,
+          r.reason || r.note || '-',
+        ]),
+      },
+      categories: {
+        id: 'categories',
+        title: 'Categories Report',
+        description: 'Product categories and item counts.',
+        icon: Tags,
+        iconBox: 'bg-[#059669] text-white shadow-sm',
+        summary: `${categoriesList.length} categories · ${totalCategoryItems} items`,
+        headers: ['Name', 'Items', 'Status', 'Created Date'],
+        rows: categoriesList.map((r) => [
+          r.name || '-',
+          r.items ?? r.itemCount ?? 0,
+          r.status || 'Active',
+          formatDate(r),
+        ]),
+      },
       customers: {
         id: 'customers',
         title: 'Customer Report',
@@ -295,7 +427,7 @@ export default function Reports() {
         summary: `${customersList.length} customers · Due: $${totalDue.toFixed(2)}`,
         headers: ['Full Name', 'Phone', 'Email', 'Address', 'Status'],
         rows: customersList.map((r) => [
-          r.fullname || r.name || '-',
+          r.fullName || r.fullname || r.name || '-',
           r.phone || '-',
           r.email || '-',
           r.address || '-',
@@ -308,6 +440,10 @@ export default function Reports() {
     stockOutList,
     expensesList,
     customersList,
+    returnsList,
+    usersList,
+    adjustmentsList,
+    categoriesList,
     liveProfitLoss,
     profitLossList,
   ]);
@@ -317,6 +453,10 @@ export default function Reports() {
     reportData.stock,
     reportData.expenses,
     reportData.profit,
+    reportData.returns,
+    reportData.users,
+    reportData.adjustments,
+    reportData.categories,
   ];
 
   const allReports = [
@@ -324,6 +464,10 @@ export default function Reports() {
     reportData.stock,
     reportData.expenses,
     reportData.profit,
+    reportData.returns,
+    reportData.users,
+    reportData.adjustments,
+    reportData.categories,
     reportData.customers,
   ];
 
@@ -365,7 +509,6 @@ export default function Reports() {
         activeReport && printMode === 'modal' ? 'print-modal-active' : ''
       }`}
     >
-      {/* Print Styles */}
       <style>{`
         @media print {
           @page {
@@ -406,7 +549,6 @@ export default function Reports() {
         }
       `}</style>
 
-      {/* Sidebar (hidden on print) */}
       <div className="no-print flex shrink-0">
         <Sidebar
           activeTab={activeTab}
@@ -416,14 +558,12 @@ export default function Reports() {
         />
       </div>
 
-      {/* MAIN CONTENT */}
       <div className="print-main flex-1 bg-[#f8faf9] p-5 md:p-8 overflow-y-auto">
         <div className="no-print">
           <Topbar setSidebarOpen={setSidebarOpen} />
         </div>
 
         <div className="print-overview">
-          {/* Header */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-7">
             <div>
               <h2 className="text-3xl font-extrabold text-[#0f172a] tracking-tight leading-tight">
@@ -437,7 +577,6 @@ export default function Reports() {
               </p>
             </div>
 
-            {/* Refresh + Download Report Dropdown (hidden on print) */}
             <div className="no-print flex items-center gap-2.5 self-start sm:self-auto">
               <button
                 type="button"
@@ -463,7 +602,7 @@ export default function Reports() {
                 </button>
 
                 {menuOpen && (
-                  <div className="absolute right-0 mt-2 w-56 bg-white rounded-xl border border-gray-200 shadow-lg py-1.5 z-30 text-sm">
+                  <div className="absolute right-0 mt-2 w-60 bg-white rounded-xl border border-gray-200 shadow-lg py-1.5 z-30 text-sm">
                     <button
                       type="button"
                       onClick={() => downloadCSV('all')}
@@ -502,7 +641,6 @@ export default function Reports() {
             </div>
           )}
 
-          {/* 4 Report Cards Grid */}
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
             {cardReports.map((rep) => {
               const Icon = rep.icon;
@@ -560,10 +698,9 @@ export default function Reports() {
         </div>
       </div>
 
-      {/* Report Preview Modal */}
       {activeReport && (
         <div className="print-modal-overlay fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4">
-          <div className="print-modal-card bg-white rounded-2xl border border-gray-200 w-full max-w-2xl overflow-hidden shadow-xl">
+          <div className="print-modal-card bg-white rounded-2xl border border-gray-200 w-full max-w-3xl overflow-hidden shadow-xl">
             <div className="px-5 py-4 border-b border-gray-100 flex items-center justify-between">
               <div>
                 <h3 className="font-extrabold text-[#072916] text-base">

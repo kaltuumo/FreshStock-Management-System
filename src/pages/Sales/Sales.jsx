@@ -5,6 +5,7 @@ import SalesHistoryModal from './SalesHistoryModal';
 import UpdateSalesModal from './UpdateSalesModal';
 import DeleteSalesModal from './DeleteSalesModal';
 import { getSales, createSale } from '../../api/salesApi';
+import { getAllCustomers } from '../../api/customersApi';
 import {
   Plus,
   History,
@@ -23,6 +24,7 @@ import {
 } from 'lucide-react';
 
 const initialForm = {
+  customerId: '',
   customer: '',
   quantity: '50',
   unitPrice: '1.00',
@@ -33,13 +35,6 @@ const initialForm = {
   date: '2026-12-26',
   remarks: 'Sold in market',
 };
-
-const customersList = [
-  'Bakaaro Fresh Market',
-  'Hodan Supermart',
-  'Green Leaf Restaurant',
-  'Mogadishu Export Hub',
-];
 
 const STORAGE_KEY = 'freshstock_sales_history_v1';
 
@@ -54,15 +49,63 @@ const fmtMoney = (v) =>
     maximumFractionDigits: 2,
   })}`;
 
+const getText = (value) => {
+  if (typeof value === 'string') return value.trim();
+  if (typeof value === 'number') return String(value);
+  return '';
+};
+
+const formatCustomerLabel = (c) => {
+  const fullName = [
+    c?.fullName,
+    c?.fullname,
+    c?.full_name,
+    c?.customerName,
+    c?.customer_name,
+    c?.name,
+  ].find((v) => getText(v));
+
+  const firstName = getText(c?.firstName);
+  const lastName = getText(c?.lastName);
+
+  const name = getText(fullName) || `${firstName} ${lastName}`.trim();
+
+  const address =
+    getText(c?.address) ||
+    getText(c?.fullAddress) ||
+    getText(c?.customerAddress) ||
+    getText(c?.location) ||
+    getText(c?.city);
+
+  if (name && address) return `${name} - ${address}`;
+  return name || address || '';
+};
+
+const extractCustomers = (response) => {
+  const possibleLists = [
+    response,
+    response?.data,
+    response?.result,
+    response?.customers,
+    response?.data?.data,
+    response?.data?.customers,
+    response?.result?.data,
+    response?.result?.customers,
+  ];
+  return possibleLists.find(Array.isArray) || [];
+};
+
 const normalizeSaleRow = (row) => {
   const total = toNum(row.amount ?? row.totalAmount, 0);
   const status = row.status || row.paymentStatus || 'Paid';
+
   const paid =
     row.amountPaid !== undefined && row.amountPaid !== null
       ? toNum(row.amountPaid, 0)
-      : status === 'Pending'
+      : status === 'Pending' || status === 'Partial'
         ? 0
         : total;
+
   const remaining =
     row.remaining !== undefined && row.remaining !== null
       ? toNum(row.remaining, 0)
@@ -73,8 +116,9 @@ const normalizeSaleRow = (row) => {
     id: row._id || row.id,
     _id: row._id || row.id,
     invoice: row.invoice || '',
-    customer: row.customer || 'Walk-in Customer',
-    itemName: row.items || row.itemName || 'Avocado Stock',
+    customer: row.customer || '',
+    customerId: row.customerId || null,
+    itemName: row.items || row.itemName || 'Avocado',
     itemCode: row.itemCode || row.invoice || 'AVO-01',
     quantity: toNum(row.quantity, 0),
     unitPrice: toNum(row.unitPrice, 0),
@@ -86,6 +130,7 @@ const normalizeSaleRow = (row) => {
     status,
     method: row.method || 'Cash',
     date: row.date || row.createdDate || '',
+    time: row.time || row.updateTime || '',
     remarks: row.note ?? row.remarks ?? '',
   };
 };
@@ -103,16 +148,24 @@ const loadLocalSales = () => {
 export default function Sales() {
   const [activeTab, setActiveTab] = useState('sales');
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [tableFilter, setTableFilter] = useState('all'); // 'all' | 'pending'
 
   const [form, setForm] = useState(initialForm);
+  const [customers, setCustomers] = useState([]);
+  const [loadingCustomers, setLoadingCustomers] = useState(false);
+
   const [history, setHistory] = useState(() => loadLocalSales());
   const [apiStats, setApiStats] = useState(null);
+
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+
   const [showHistory, setShowHistory] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
+
   const [editTarget, setEditTarget] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
+
   const [search, setSearch] = useState('');
   const [savedToast, setSavedToast] = useState('');
   const [errorToast, setErrorToast] = useState('');
@@ -137,15 +190,20 @@ export default function Sales() {
       0
     );
     const totalRevenue =
-      apiStats?.totalSales !== undefined ? toNum(apiStats.totalSales, computedRevenue) : computedRevenue;
+      apiStats?.totalSales !== undefined
+        ? toNum(apiStats.totalSales, computedRevenue)
+        : computedRevenue;
+
     const totalPaid = history.reduce((sum, row) => {
       if (row.amountPaid !== undefined && row.amountPaid !== null) {
         return sum + toNum(row.amountPaid);
       }
-      if (row.paymentStatus === 'Pending') return sum;
+      if (row.paymentStatus === 'Pending' || row.paymentStatus === 'Partial') return sum;
       return sum + toNum(row.amount ?? row.totalAmount);
     }, 0);
+
     const totalRemaining = Math.max(0, computedRevenue - totalPaid);
+
     return {
       totalQuantity,
       totalRevenue,
@@ -157,21 +215,66 @@ export default function Sales() {
 
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return history;
-    return history.filter((r) =>
-      [r.invoice, r.date, r.customer, r.itemName, r.itemCode, r.paymentStatus, r.remarks]
+
+    return history.filter((r) => {
+      const rem = toNum(r.remaining);
+      const isPending =
+        rem > 0 || r.paymentStatus === 'Pending' || r.paymentStatus === 'Partial';
+
+      if (tableFilter === 'pending' && !isPending) return false;
+
+      if (!q) return true;
+      return [
+        r.invoice,
+        r.date,
+        r.customer,
+        r.itemName,
+        r.itemCode,
+        r.paymentStatus,
+        r.remarks,
+      ]
         .filter(Boolean)
-        .some((val) => String(val).toLowerCase().includes(q))
-    );
-  }, [history, search]);
+        .some((val) => String(val).toLowerCase().includes(q));
+    });
+  }, [history, search, tableFilter]);
 
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(history));
     } catch {
-      // Ignore storage quota errors
+      // Ignore storage errors
     }
   }, [history]);
+
+  const fetchCustomers = useCallback(async () => {
+    setLoadingCustomers(true);
+    try {
+      const response = await getAllCustomers();
+      const list = extractCustomers(response);
+
+      const validCustomers = list
+        .filter((customer) => {
+          const id = customer?._id || customer?.id;
+          const label = formatCustomerLabel(customer);
+          return Boolean(id && label);
+        })
+        .map((customer) => ({
+          ...customer,
+          _id: customer._id || customer.id,
+          displayName: formatCustomerLabel(customer),
+        }));
+
+      setCustomers(validCustomers);
+    } catch (err) {
+      setErrorToast(
+        err?.response?.data?.message ||
+          err?.message ||
+          'Customer-ka lama soo aqrin karin.'
+      );
+    } finally {
+      setLoadingCustomers(false);
+    }
+  }, []);
 
   const fetchHistory = useCallback(async () => {
     setLoadingHistory(true);
@@ -188,7 +291,7 @@ export default function Sales() {
       setErrorToast(
         err?.response?.data?.message ||
           err?.message ||
-          'API-ga Sales waa la waayay; waxaa la isticmaalay local backup.'
+          'API-ga Sales waa la waayay.'
       );
     } finally {
       setLoadingHistory(false);
@@ -197,14 +300,40 @@ export default function Sales() {
 
   useEffect(() => {
     fetchHistory();
-  }, [fetchHistory]);
+    fetchCustomers();
+  }, [fetchHistory, fetchCustomers]);
+
+  const handleOpenCreateModal = async () => {
+    setModalOpen(true);
+    if (customers.length === 0) {
+      await fetchCustomers();
+    }
+  };
 
   const handleChange = (field, value) => {
     setForm((prev) => ({ ...prev, [field]: value }));
   };
 
+  const handleCustomerSelect = (selectedId) => {
+    const found = customers.find(
+      (c) => String(c._id || c.id) === String(selectedId)
+    );
+
+    if (!found) {
+      setForm((prev) => ({ ...prev, customerId: '', customer: '' }));
+      return;
+    }
+
+    setForm((prev) => ({
+      ...prev,
+      customerId: found._id || found.id,
+      customer: formatCustomerLabel(found),
+    }));
+  };
+
   const handleReset = () => {
     setForm({
+      customerId: '',
       customer: '',
       quantity: '',
       unitPrice: '',
@@ -222,8 +351,13 @@ export default function Sales() {
 
     const qty = parseFloat(form.quantity) || 0;
     const price = parseFloat(form.unitPrice) || 0;
-    const customerName = form.customer || 'Walk-in Customer';
+    const customerLabel = form.customer.trim();
     const noteText = form.remarks.trim() || 'Sold in market';
+
+    if (!form.customerId || !customerLabel) {
+      setErrorToast('Fadlan dooro Customer (Full Name - Address).');
+      return;
+    }
 
     if (qty <= 0 || price <= 0) {
       setErrorToast('Fadlan geli Quantity (>0) iyo Unit Price (>0).');
@@ -232,6 +366,7 @@ export default function Sales() {
 
     setSubmitting(true);
     setErrorToast('');
+
     try {
       const amount = Number((qty * price).toFixed(2));
       const status = form.paymentStatus || 'Paid';
@@ -239,8 +374,8 @@ export default function Sales() {
       const remaining = Math.max(0, amount - paid);
 
       const payload = {
-        customer: customerName,
-        customerId: null,
+        customer: customerLabel,
+        customerId: form.customerId,
         quantity: qty,
         unitPrice: price,
         amount,
@@ -254,11 +389,15 @@ export default function Sales() {
       };
 
       const res = await createSale(payload);
-      const created = normalizeSaleRow(res?.result || res?.data || { ...payload, id: String(Date.now()) });
+      const created = normalizeSaleRow(
+        res?.result || res?.data || { ...payload, id: String(Date.now()) }
+      );
 
       setHistory((prev) => [created, ...prev]);
       setModalOpen(false);
-      setSavedToast(`Sale recorded: -${qty} avocados ($${amount.toFixed(2)}) — ${status}`);
+      setSavedToast(
+        `Sale recorded: -${qty} avocados ($${amount.toFixed(2)}) — ${status}`
+      );
       setTimeout(() => setSavedToast(''), 3500);
       await fetchHistory();
     } catch (err) {
@@ -283,7 +422,9 @@ export default function Sales() {
 
   const handleDeletedFromModal = async (deletedRow) => {
     const targetId = deletedRow?._id || deletedRow?.id;
-    setHistory((prev) => prev.filter((item) => (item._id || item.id) !== targetId));
+    setHistory((prev) =>
+      prev.filter((item) => (item._id || item.id) !== targetId)
+    );
     if (editTarget && (editTarget._id || editTarget.id) === targetId) {
       setEditTarget(null);
     }
@@ -293,9 +434,9 @@ export default function Sales() {
   };
 
   const statusBadge = (status) => {
-    if (status === 'Paid') return 'bg-emerald-100 text-emerald-800';
-    if (status === 'Partial') return 'bg-amber-100 text-amber-800';
-    return 'bg-rose-100 text-rose-800';
+    if (status === 'Paid') return 'bg-emerald-50 text-emerald-700';
+    if (status === 'Partial') return 'bg-amber-50 text-amber-700';
+    return 'bg-rose-50 text-rose-600';
   };
 
   return (
@@ -324,11 +465,18 @@ export default function Sales() {
           <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
-              onClick={fetchHistory}
-              disabled={loadingHistory}
+              onClick={() => {
+                fetchHistory();
+                fetchCustomers();
+              }}
+              disabled={loadingHistory || loadingCustomers}
               className="inline-flex items-center gap-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-semibold text-sm px-3.5 py-2.5 rounded-xl cursor-pointer"
             >
-              <RefreshCw className={`w-4 h-4 ${loadingHistory ? 'animate-spin' : ''}`} />
+              <RefreshCw
+                className={`w-4 h-4 ${
+                  loadingHistory || loadingCustomers ? 'animate-spin' : ''
+                }`}
+              />
               Refresh
             </button>
 
@@ -348,7 +496,7 @@ export default function Sales() {
 
             <button
               type="button"
-              onClick={() => setModalOpen(true)}
+              onClick={handleOpenCreateModal}
               className="inline-flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm px-4 py-2.5 rounded-xl shadow-sm cursor-pointer"
             >
               <Plus className="w-4 h-4" />
@@ -436,20 +584,44 @@ export default function Sales() {
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
-          <div className="p-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <span className="text-xs font-bold text-slate-600">
-              Sales Records: {filteredRows.length}
-            </span>
+        {/* TABLE CARD (MATCHING SCREENSHOT DESIGN) */}
+        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
+          <div className="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            {/* Segmented Filter Tabs */}
+            <div className="inline-flex items-center bg-slate-100 p-1 rounded-xl w-fit">
+              <button
+                type="button"
+                onClick={() => setTableFilter('all')}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                  tableFilter === 'all'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                All Sales
+              </button>
+              <button
+                type="button"
+                onClick={() => setTableFilter('pending')}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                  tableFilter === 'pending'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Pending Balance
+              </button>
+            </div>
 
+            {/* Search Input */}
             <div className="relative w-full sm:w-72">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search invoice, customer, item..."
-                className="w-full pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-emerald-500/20"
+                placeholder="Search customer, item..."
+                className="w-full pl-10 pr-3.5 py-2 text-sm border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-emerald-500/20"
               />
             </div>
           </div>
@@ -466,80 +638,103 @@ export default function Sales() {
             ) : (
               <table className="w-full text-left border-collapse text-sm">
                 <thead>
-                  <tr className="border-b border-slate-200 text-xs uppercase text-slate-500 bg-slate-50/70">
-                    <th className="py-3 px-4">Date</th>
-                    <th className="py-3 px-4">Customer</th>
-                    <th className="py-3 px-4">Item</th>
-                    <th className="py-3 px-4">Qty</th>
-                    <th className="py-3 px-4">Unit Price</th>
-                    <th className="py-3 px-4">Total</th>
-                    <th className="py-3 px-4">Status</th>
-                    <th className="py-3 px-4 text-right">Actions</th>
+                  <tr className="border-y border-slate-100 text-[11px] font-bold uppercase tracking-wider text-slate-500 bg-white">
+                    <th className="py-3.5 px-5">Date</th>
+                    <th className="py-3.5 px-5">Customer</th>
+                    <th className="py-3.5 px-5">Item</th>
+                    <th className="py-3.5 px-5">Qty</th>
+                    <th className="py-3.5 px-5">Unit Price</th>
+                    <th className="py-3.5 px-5">Total</th>
+                    <th className="py-3.5 px-5">Paid</th>
+                    <th className="py-3.5 px-5">Remaining</th>
+                    <th className="py-3.5 px-5">Status</th>
+                    <th className="py-3.5 px-5 text-right">Actions</th>
                   </tr>
                 </thead>
-                <tbody>
-                  {filteredRows.map((row) => (
-                    <tr
-                      key={row.id || row._id}
-                      className="border-b border-slate-100 hover:bg-slate-50/60"
-                    >
-                      <td className="py-3 px-4 text-slate-600 whitespace-nowrap">
-                        {row.date || ''}
-                        {row.invoice ? (
-                          <span className="block text-[11px] text-slate-400">
-                            {row.invoice}
+                <tbody className="divide-y divide-slate-100">
+                  {filteredRows.map((row) => {
+                    const rem = toNum(row.remaining);
+                    return (
+                      <tr
+                        key={row.id || row._id}
+                        className="hover:bg-slate-50/70 transition"
+                      >
+                        <td className="py-3.5 px-5 whitespace-nowrap">
+                          <p className="font-medium text-slate-800">
+                            {row.date || '-'}
+                          </p>
+                          {(row.time || row.invoice) && (
+                            <p className="text-xs text-slate-400">
+                              {row.time || row.invoice}
+                            </p>
+                          )}
+                        </td>
+
+                        <td className="py-3.5 px-5 font-semibold text-slate-800 whitespace-nowrap">
+                          {row.customer || '-'}
+                        </td>
+
+                        <td className="py-3.5 px-5 whitespace-nowrap">
+                          <p className="font-bold text-slate-900">
+                            {row.itemName || 'Avocado'}
+                          </p>
+                          <p className="text-xs text-slate-400">
+                            {row.itemCode || 'AVO-01'}
+                          </p>
+                        </td>
+
+                        <td className="py-3.5 px-5 font-semibold text-slate-900 whitespace-nowrap">
+                          {toNum(row.quantity).toLocaleString()} pcs
+                        </td>
+
+                        <td className="py-3.5 px-5 text-slate-600 whitespace-nowrap">
+                          {fmtMoney(row.unitPrice)}
+                        </td>
+
+                        <td className="py-3.5 px-5 font-extrabold text-slate-900 whitespace-nowrap">
+                          {fmtMoney(row.amount ?? row.totalAmount)}
+                        </td>
+
+                        <td className="py-3.5 px-5 font-semibold text-emerald-600 whitespace-nowrap">
+                          {fmtMoney(row.amountPaid)}
+                        </td>
+
+                        <td className="py-3.5 px-5 font-bold text-rose-600 whitespace-nowrap">
+                          {fmtMoney(rem)}
+                        </td>
+
+                        <td className="py-3.5 px-5 whitespace-nowrap">
+                          <span
+                            className={`text-xs font-bold px-3 py-1 rounded-full ${statusBadge(
+                              row.paymentStatus
+                            )}`}
+                          >
+                            {row.paymentStatus || 'Paid'}
                           </span>
-                        ) : null}
-                      </td>
-                      <td className="py-3 px-4 font-semibold text-slate-900 whitespace-nowrap">
-                        {row.customer || 'Walk-in Customer'}
-                      </td>
-                      <td className="py-3 px-4">
-                        <p className="font-bold text-slate-900">
-                          {row.itemName || 'Avocado Stock'}
-                        </p>
-                        <p className="text-xs text-slate-500">
-                          {row.method || 'Cash'}
-                        </p>
-                      </td>
-                      <td className="py-3 px-4 font-semibold text-slate-800 whitespace-nowrap">
-                        {toNum(row.quantity).toLocaleString()} pcs
-                      </td>
-                      <td className="py-3 px-4 text-slate-700 whitespace-nowrap">
-                        {fmtMoney(row.unitPrice)}
-                      </td>
-                      <td className="py-3 px-4 font-bold text-slate-900 whitespace-nowrap">
-                        {fmtMoney(row.amount ?? row.totalAmount)}
-                      </td>
-                      <td className="py-3 px-4 whitespace-nowrap">
-                        <span
-                          className={`text-xs font-bold px-2.5 py-1 rounded-full ${statusBadge(
-                            row.paymentStatus
-                          )}`}
-                        >
-                          {row.paymentStatus || 'Paid'}
-                        </span>
-                      </td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() => setEditTarget(row)}
-                          className="p-1.5 rounded-lg hover:bg-blue-50 text-blue-600 cursor-pointer"
-                          title="Update"
-                        >
-                          <Pencil className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDeleteTarget(row)}
-                          className="p-1.5 rounded-lg hover:bg-rose-50 text-rose-600 cursor-pointer ml-1"
-                          title="Delete"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
+                        </td>
+
+                        <td className="py-3.5 px-5 text-right whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => setEditTarget(row)}
+                            className="p-1.5 rounded-lg hover:bg-blue-50 text-blue-600 cursor-pointer"
+                            title="Update"
+                          >
+                            <Pencil className="w-4 h-4" />
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTarget(row)}
+                            className="p-1.5 rounded-lg hover:bg-rose-50 text-rose-600 cursor-pointer ml-1.5"
+                            title="Delete"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             )}
@@ -564,20 +759,34 @@ export default function Sales() {
             <form onSubmit={handleSubmit} className="p-5 space-y-4 text-sm">
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Customer *
+                  Customer (Full Name - Address) *
                 </label>
                 <select
-                  value={form.customer}
-                  onChange={(e) => handleChange('customer', e.target.value)}
-                  className="w-full border border-slate-200 rounded-xl px-3 py-2 outline-none focus:ring-2 focus:ring-emerald-500/20 bg-white"
+                  value={form.customerId}
+                  onChange={(e) => handleCustomerSelect(e.target.value)}
+                  disabled={loadingCustomers}
+                  required
+                  className="w-full border border-slate-200 rounded-xl px-3 py-2 outline-none focus:ring-2 focus:ring-emerald-500/20 bg-white disabled:bg-slate-100"
                 >
-                  <option value="">Select Customer</option>
-                  {customersList.map((cust) => (
-                    <option key={cust} value={cust}>
-                      {cust}
+                  <option value="">
+                    {loadingCustomers
+                      ? 'Soo raraya customers...'
+                      : customers.length > 0
+                        ? 'Select Customer (Full Name - Address)'
+                        : 'No customers found'}
+                  </option>
+                  {customers.map((cust) => (
+                    <option key={cust._id} value={cust._id}>
+                      {cust.displayName}
                     </option>
                   ))}
                 </select>
+
+                {!loadingCustomers && customers.length === 0 && (
+                  <p className="text-xs text-rose-500 mt-1">
+                    Customers lama helin. Fadlan hubi Customers API.
+                  </p>
+                )}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -590,6 +799,8 @@ export default function Sales() {
                     value={form.quantity}
                     onChange={(e) => handleChange('quantity', e.target.value)}
                     placeholder="50"
+                    required
+                    min="1"
                     className="w-full border border-slate-200 rounded-xl px-3 py-2 outline-none focus:ring-2 focus:ring-emerald-500/20"
                   />
                 </div>
@@ -603,6 +814,8 @@ export default function Sales() {
                     value={form.unitPrice}
                     onChange={(e) => handleChange('unitPrice', e.target.value)}
                     placeholder="1.00"
+                    required
+                    min="0.01"
                     className="w-full border border-slate-200 rounded-xl px-3 py-2 outline-none focus:ring-2 focus:ring-emerald-500/20"
                   />
                 </div>
@@ -685,6 +898,7 @@ export default function Sales() {
                       type="date"
                       value={form.date}
                       onChange={(e) => handleChange('date', e.target.value)}
+                      required
                       className="w-full border border-slate-200 rounded-xl pl-9 pr-3 py-2 outline-none focus:ring-2 focus:ring-emerald-500/20"
                     />
                   </div>
