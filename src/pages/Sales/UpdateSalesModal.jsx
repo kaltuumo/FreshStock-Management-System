@@ -2,11 +2,37 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { X, Check } from 'lucide-react';
 import { putSales } from '../../api/salesApi';
 
+const ALLOWED_METHODS = ['Cash', 'Mobile', 'Card'];
+const ALLOWED_STATUSES = ['Paid', 'Partial', 'Pending', 'Cancelled'];
+
+const toNum = (val, fb = 0) => {
+  const n = Number(val);
+  return Number.isFinite(n) ? n : fb;
+};
+
+const round2 = (val) => Number(toNum(val, 0).toFixed(2));
+
+const normalizeMethod = (rawMethod) => {
+  const val = String(rawMethod || 'Cash').trim();
+  if (val === 'EVC Plus' || val === 'Bank' || val === 'Mobile Money') {
+    return 'Mobile';
+  }
+  return ALLOWED_METHODS.includes(val) ? val : 'Cash';
+};
+
+const normalizeStatus = (rawStatus) => {
+  const val = String(rawStatus || 'Paid').trim();
+  return ALLOWED_STATUSES.includes(val) ? val : 'Paid';
+};
+
 export default function UpdateSalesModal({
   row,
+  sale,
   onClose,
   onUpdated,
 }) {
+  const targetRow = row || sale;
+
   const [values, setValues] = useState({
     customer: '',
     quantity: '',
@@ -22,75 +48,122 @@ export default function UpdateSalesModal({
   const [error, setError] = useState('');
 
   useEffect(() => {
-    if (!row) return;
+    if (!targetRow) return;
 
-    const derivedQty = Number(row.quantity ?? 1);
+    const derivedQty = toNum(targetRow.quantity ?? 1, 1);
     const derivedUnitPrice =
-      row.unitPrice !== undefined && row.unitPrice !== null
-        ? Number(row.unitPrice)
-        : row.amount
-          ? Number(row.amount) / (derivedQty || 1)
+      targetRow.unitPrice !== undefined && targetRow.unitPrice !== null
+        ? toNum(targetRow.unitPrice, 0)
+        : targetRow.amount
+          ? toNum(targetRow.amount, 0) / (derivedQty || 1)
           : 0;
 
-    const initialTotal = Number((derivedQty * derivedUnitPrice).toFixed(2));
-    const rowAmount = row.amount !== undefined && row.amount !== null ? Number(row.amount) : initialTotal;
+    const initialRequired = round2(derivedQty * derivedUnitPrice);
+    const rawStatus = normalizeStatus(targetRow.status || targetRow.paymentStatus);
+
+    const rawPaid =
+      targetRow.amountPaid ?? targetRow.paid ?? targetRow.paidAmount;
+
+    let initialPaid = initialRequired;
+    if (rawPaid !== undefined && rawPaid !== null && rawPaid !== '') {
+      initialPaid = Math.max(0, Math.min(initialRequired, round2(rawPaid)));
+    } else if (rawStatus === 'Pending' || rawStatus === 'Cancelled') {
+      initialPaid = 0;
+    }
 
     setValues({
-      customer: row.customer || '',
-      quantity: Number.isFinite(derivedQty) ? String(derivedQty) : '1',
-      unitPrice: Number.isFinite(derivedUnitPrice) ? String(derivedUnitPrice) : '0',
-      status: row.status || row.paymentStatus || 'Paid',
-      method: row.method || 'Cash',
-      items: row.items || row.itemName || 'Avocado Stock',
-      amountPaid: String(rowAmount),
+      customer: targetRow.customer || '',
+      quantity: String(derivedQty),
+      unitPrice: String(derivedUnitPrice),
+      status: rawStatus,
+      method: normalizeMethod(targetRow.method),
+      items: targetRow.items || targetRow.itemName || 'Avocado Stock',
+      amountPaid: String(initialPaid),
       remarks:
-        row.note && row.note !== '-'
-          ? row.note
-          : row.remarks && row.remarks !== '-'
-            ? row.remarks
+        targetRow.note && targetRow.note !== '-'
+          ? targetRow.note
+          : targetRow.remarks && targetRow.remarks !== '-'
+            ? targetRow.remarks
             : '',
     });
 
-    // Haddii row.amount uu ka duwan yahay qty * unitPrice marka la furo, u ogolow manual
-    setIsManualAmount(Math.abs(rowAmount - initialTotal) > 0.01);
+    setIsManualAmount(
+      rawStatus === 'Partial' || Math.abs(initialPaid - initialRequired) > 0.01
+    );
     setError('');
-  }, [row]);
+  }, [targetRow]);
 
-  const { qty, price, computedTotal } = useMemo(() => {
-    const q = Number(values.quantity);
-    const p = Number(values.unitPrice);
-    const safeQ = Number.isFinite(q) && q > 0 ? q : 0;
-    const safeP = Number.isFinite(p) && p > 0 ? p : 0;
-    return {
-      qty: safeQ,
-      price: safeP,
-      computedTotal: Number((safeQ * safeP).toFixed(2)),
-    };
-  }, [values.quantity, values.unitPrice]);
+  const { qty, price, computedRequired, computedPaid, computedRemaining } =
+    useMemo(() => {
+      const q = toNum(values.quantity, 0);
+      const p = toNum(values.unitPrice, 0);
+      const safeQ = q > 0 ? q : 0;
+      const safeP = p > 0 ? p : 0;
+      const req = round2(safeQ * safeP);
 
-  if (!row) return null;
+      let paid = req;
+      if (values.status === 'Pending' || values.status === 'Cancelled') {
+        paid = 0;
+      } else if (values.status === 'Partial') {
+        paid = Math.max(0, Math.min(req, round2(values.amountPaid)));
+      } else if (isManualAmount && values.amountPaid !== '') {
+        paid = Math.max(0, Math.min(req, round2(values.amountPaid)));
+      }
+
+      const rem = Math.max(0, round2(req - paid));
+
+      return {
+        qty: safeQ,
+        price: safeP,
+        computedRequired: req,
+        computedPaid: paid,
+        computedRemaining: rem,
+      };
+    }, [values.quantity, values.unitPrice, values.status, values.amountPaid, isManualAmount]);
+
+  if (!targetRow) return null;
 
   const handleQtyChange = (rawVal) => {
-    const nextQ = Number(rawVal);
-    const safeNextQ = Number.isFinite(nextQ) && nextQ > 0 ? nextQ : 0;
-    const nextTotal = Number((safeNextQ * price).toFixed(2));
+    const nextQ = toNum(rawVal, 0);
+    const safeNextQ = nextQ > 0 ? nextQ : 0;
+    const nextReq = round2(safeNextQ * price);
 
     setValues((prev) => ({
       ...prev,
       quantity: rawVal,
-      amountPaid: isManualAmount ? prev.amountPaid : String(nextTotal),
+      amountPaid:
+        prev.status === 'Paid' && !isManualAmount
+          ? String(nextReq)
+          : prev.amountPaid,
     }));
   };
 
   const handleUnitPriceChange = (rawVal) => {
-    const nextP = Number(rawVal);
-    const safeNextP = Number.isFinite(nextP) && nextP > 0 ? nextP : 0;
-    const nextTotal = Number((qty * safeNextP).toFixed(2));
+    const nextP = toNum(rawVal, 0);
+    const safeNextP = nextP > 0 ? nextP : 0;
+    const nextReq = round2(qty * safeNextP);
 
     setValues((prev) => ({
       ...prev,
       unitPrice: rawVal,
-      amountPaid: isManualAmount ? prev.amountPaid : String(nextTotal),
+      amountPaid:
+        prev.status === 'Paid' && !isManualAmount
+          ? String(nextReq)
+          : prev.amountPaid,
+    }));
+  };
+
+  const handleStatusSelect = (nextStatus) => {
+    const normalized = normalizeStatus(nextStatus);
+    setValues((prev) => ({
+      ...prev,
+      status: normalized,
+      amountPaid:
+        normalized === 'Paid'
+          ? String(computedRequired)
+          : normalized === 'Pending' || normalized === 'Cancelled'
+            ? '0'
+            : prev.amountPaid,
     }));
   };
 
@@ -106,7 +179,8 @@ export default function UpdateSalesModal({
     setIsManualAmount(false);
     setValues((prev) => ({
       ...prev,
-      amountPaid: String(computedTotal),
+      status: 'Paid',
+      amountPaid: String(computedRequired),
     }));
   };
 
@@ -119,41 +193,48 @@ export default function UpdateSalesModal({
       return;
     }
 
-    const docId = row?._id || row?.id;
+    const docId = targetRow?._id || targetRow?.id || targetRow?.saleId;
     if (!docId) {
       setError('ID lama helin');
       return;
+    }
+
+    let finalStatus = normalizeStatus(values.status);
+    let finalPaid = computedPaid;
+
+    if (finalStatus === 'Partial') {
+      if (finalPaid <= 0) {
+        setError(
+          'Partial payment wuxuu u baahan yahay Amount Paid (> 0), ama dooro Pending.'
+        );
+        return;
+      }
+      if (finalPaid >= computedRequired) {
+        finalPaid = computedRequired;
+        finalStatus = 'Paid';
+      }
     }
 
     setSaving(true);
     setError('');
 
     try {
-      const parsedAmount =
-        values.amountPaid === '' ? computedTotal : Number(values.amountPaid);
-
-      const finalAmount = Number.isFinite(parsedAmount) ? parsedAmount : computedTotal;
-
       const payload = {
         customer: customerName,
         quantity: qty,
         unitPrice: price,
-        amount: finalAmount,
-        method: ['Cash', 'Mobile', 'Card'].includes(values.method)
-          ? values.method
-          : 'Cash',
-        items: values.items.trim() || 'Fresh Avocado',
-        status: ['Paid', 'Partial', 'Pending', 'Cancelled'].includes(values.status)
-          ? values.status
-          : 'Paid',
-        note: values.remarks.trim(),
+        amount: computedRequired,
+        amountPaid: finalPaid,
+        method: normalizeMethod(values.method),
+        items: values.items.trim() || 'Avocado Stock',
+        status: finalStatus,
+        note: values.remarks.trim() || 'Sales updated',
       };
 
       const res = await putSales(docId, payload);
       const updatedDoc = res?.result ?? res?.data ?? res;
-
       await onUpdated?.(updatedDoc);
-      onClose();
+      onClose?.();
     } catch (err) {
       setError(
         err?.response?.data?.message ||
@@ -169,7 +250,7 @@ export default function UpdateSalesModal({
   return (
     <div
       className="fixed inset-0 z-[60] bg-black/45 flex items-center justify-center p-4"
-      onClick={() => !saving && onClose()}
+      onClick={() => !saving && onClose?.()}
     >
       <form
         onSubmit={handleSubmit}
@@ -256,7 +337,7 @@ export default function UpdateSalesModal({
             <div>
               <div className="flex items-center justify-between mb-1">
                 <label className="block text-xs font-bold text-slate-700">
-                  Amount ($)
+                  Amount Paid ($)
                 </label>
                 {isManualAmount && (
                   <button
@@ -271,10 +352,18 @@ export default function UpdateSalesModal({
               <input
                 type="number"
                 min="0"
+                max={computedRequired}
                 step="any"
-                value={values.amountPaid}
+                disabled={values.status !== 'Partial'}
+                value={
+                  values.status === 'Paid'
+                    ? computedRequired
+                    : values.status === 'Pending' || values.status === 'Cancelled'
+                      ? 0
+                      : values.amountPaid
+                }
                 onChange={(e) => handleAmountChange(e.target.value)}
-                className="w-full border border-slate-200 rounded-xl px-3 py-2 outline-none focus:ring-2 focus:ring-emerald-500/20"
+                className="w-full border border-slate-200 rounded-xl px-3 py-2 outline-none focus:ring-2 focus:ring-emerald-500/20 disabled:bg-slate-100 disabled:text-slate-600"
               />
             </div>
           </div>
@@ -286,9 +375,7 @@ export default function UpdateSalesModal({
               </label>
               <select
                 value={values.status}
-                onChange={(e) =>
-                  setValues((p) => ({ ...p, status: e.target.value }))
-                }
+                onChange={(e) => handleStatusSelect(e.target.value)}
                 className="w-full border border-slate-200 rounded-xl px-3 py-2 bg-white outline-none focus:ring-2 focus:ring-emerald-500/20"
               >
                 <option value="Paid">Paid</option>
@@ -315,6 +402,21 @@ export default function UpdateSalesModal({
             </div>
           </div>
 
+          <div className="rounded-xl bg-slate-50 border border-slate-200/80 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="text-slate-600">
+              Required:{' '}
+              <strong className="text-slate-900">
+                ${computedRequired.toFixed(2)}
+              </strong>
+            </span>
+            <span className="text-emerald-700">
+              Paid: <strong>${computedPaid.toFixed(2)}</strong>
+            </span>
+            <span className="text-rose-600">
+              Remaining: <strong>${computedRemaining.toFixed(2)}</strong>
+            </span>
+          </div>
+
           <div>
             <label className="block text-xs font-bold text-slate-700 mb-1">
               Remarks / Note
@@ -329,28 +431,23 @@ export default function UpdateSalesModal({
             />
           </div>
 
-          <div className="flex items-center justify-between pt-2 border-t border-slate-100">
-            <span className="text-xs font-bold text-slate-600">
-              Preview Total (pcs × 0.5): ${computedTotal.toFixed(2)}
-            </span>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                disabled={saving}
-                onClick={onClose}
-                className="px-4 py-2 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 font-semibold disabled:opacity-60 cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={saving}
-                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
-              >
-                <Check className="w-4 h-4" />
-                {saving ? 'Saving...' : 'Save Changes'}
-              </button>
-            </div>
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+            <button
+              type="button"
+              disabled={saving}
+              onClick={onClose}
+              className="px-4 py-2 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 font-semibold disabled:opacity-60 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
+            >
+              <Check className="w-4 h-4" />
+              {saving ? 'Saving...' : 'Save Changes'}
+            </button>
           </div>
         </div>
       </form>

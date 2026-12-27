@@ -43,6 +43,22 @@ apiClient.interceptors.request.use((config) => {
   return config;
 });
 
+const toSafeNumber = (val, fallback = 0) => {
+  if (typeof val === 'number') return Number.isFinite(val) ? val : fallback;
+  if (typeof val === 'string') {
+    const cleaned = val.replace(/[^0-9.-]/g, '').trim();
+    const num = Number(cleaned);
+    return Number.isFinite(num) ? num : fallback;
+  }
+  return fallback;
+};
+
+const fmtMoney = (v) =>
+  `$${toSafeNumber(v, 0).toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+
 function formatDate(item) {
   return (
     item?.createdDate ||
@@ -64,6 +80,43 @@ function extractArray(payload, keys = []) {
   return [];
 }
 
+function resolveSaleMetrics(row) {
+  const qty = Math.max(0, toSafeNumber(row?.quantity, 0));
+  const unitPrice = Math.max(0, toSafeNumber(row?.unitPrice, 0));
+  const fallbackTotal = qty * unitPrice;
+
+  const required = Math.max(
+    0,
+    toSafeNumber(row?.required ?? row?.amount ?? row?.totalAmount ?? fallbackTotal, 0)
+  );
+  const rawStatus = row?.status || row?.paymentStatus || 'Paid';
+  const rawPaid =
+    row?.amountPaid ?? row?.paid ?? row?.paidAmount ?? row?.amount_paid;
+
+  let paid = 0;
+  if (rawPaid !== undefined && rawPaid !== null && rawPaid !== '') {
+    paid = Math.max(0, Math.min(required, toSafeNumber(rawPaid, 0)));
+  } else if (rawStatus === 'Paid') {
+    paid = required;
+  } else if (rawStatus === 'Pending' || rawStatus === 'Cancelled') {
+    paid = 0;
+  }
+
+  const remaining =
+    row?.remaining !== undefined && row?.remaining !== null && row?.remaining !== ''
+      ? Math.max(0, toSafeNumber(row.remaining, 0))
+      : Math.max(0, Number((required - paid).toFixed(2)));
+
+  let status = rawStatus;
+  if (rawStatus !== 'Cancelled' && required > 0) {
+    if (paid >= required) status = 'Paid';
+    else if (paid > 0) status = 'Partial';
+    else status = 'Pending';
+  }
+
+  return { qty, unitPrice, required, paid, remaining, status };
+}
+
 export default function Reports() {
   const [activeTab, setActiveTab] = useState('reports');
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -71,6 +124,7 @@ export default function Reports() {
   const [activeReportId, setActiveReportId] = useState(null);
   const [printMode, setPrintMode] = useState('overview'); // 'overview' | 'modal'
 
+  const [salesList, setSalesList] = useState([]);
   const [stockInList, setStockInList] = useState([]);
   const [stockOutList, setStockOutList] = useState([]);
   const [expensesList, setExpensesList] = useState([]);
@@ -96,6 +150,7 @@ export default function Reports() {
     setError('');
     try {
       const [
+        salesRes,
         stockInRes,
         stockOutRes,
         expensesRes,
@@ -107,6 +162,7 @@ export default function Reports() {
         livePlRes,
         allPlRes,
       ] = await Promise.allSettled([
+        apiClient.get('/sales/all-sales'),
         apiClient.get('/stockin/all-stockin'),
         apiClient.get('/stockout/all-stockout'),
         apiClient.get('/expenses/all-expenses'),
@@ -120,6 +176,15 @@ export default function Reports() {
       ]);
 
       const failed = [];
+
+      if (salesRes.status === 'fulfilled') {
+        const validSales = extractArray(salesRes.value.data, ['sales']).filter(
+          (r) => String(r?.status || '').toLowerCase() !== 'cancelled'
+        );
+        setSalesList(validSales);
+      } else {
+        failed.push('Sales');
+      }
 
       if (stockInRes.status === 'fulfilled') {
         setStockInList(extractArray(stockInRes.value.data, ['stockIns']));
@@ -174,11 +239,11 @@ export default function Reports() {
       if (livePlRes.status === 'fulfilled') {
         const d = livePlRes.value.data?.data || {};
         setLiveProfitLoss({
-          totalRevenue: Number(d.totalRevenue) || 0,
-          totalCostOfGoods: Number(d.totalCostOfGoods) || 0,
-          grossProfit: Number(d.grossProfit) || 0,
-          totalExpenses: Number(d.totalExpenses) || 0,
-          netProfit: Number(d.netProfit) || 0,
+          totalRevenue: toSafeNumber(d.totalRevenue, 0),
+          totalCostOfGoods: toSafeNumber(d.totalCostOfGoods, 0),
+          grossProfit: toSafeNumber(d.grossProfit, 0),
+          totalExpenses: toSafeNumber(d.totalExpenses, 0),
+          netProfit: toSafeNumber(d.netProfit, 0),
         });
       } else {
         failed.push('Profit & Loss Live');
@@ -216,48 +281,78 @@ export default function Reports() {
 
   const reportData = useMemo(() => {
     const totalInQty = stockInList.reduce(
-      (s, r) => s + (Number(r.quantity) || 0),
+      (s, r) => s + toSafeNumber(r.quantity, 0),
       0
     );
     const totalOutQty = stockOutList.reduce(
-      (s, r) => s + (Number(r.quantity) || 0),
+      (s, r) => s + toSafeNumber(r.quantity, 0),
       0
     );
 
-    const totalSales = stockOutList.reduce(
+    const computedStockInCost = stockInList.reduce(
       (s, r) =>
         s +
-        Number(
-          r.totalAmount ??
-            (Number(r.quantity) || 0) * (Number(r.unitPrice) || 0)
+        toSafeNumber(
+          r.totalCost ??
+            r.totalAmount ??
+            toSafeNumber(r.quantity, 0) * toSafeNumber(r.unitPrice, 0),
+          0
         ),
       0
     );
 
+    const salesTotals = salesList.reduce(
+      (acc, r) => {
+        const m = resolveSaleMetrics(r);
+        acc.required += m.required;
+        acc.paid += m.paid;
+        acc.remaining += m.remaining;
+        return acc;
+      },
+      { required: 0, paid: 0, remaining: 0 }
+    );
+
     const totalExpenses = expensesList.reduce(
-      (s, r) => s + (Number(r.amount) || 0),
+      (s, r) => s + toSafeNumber(r.amount, 0),
       0
     );
 
-    const netProfit = totalSales - totalExpenses;
+    // Profit & Loss sax ah: Revenue (Sales) - Cost of Goods - Expenses
+    const effectiveRevenue =
+      salesList.length > 0
+        ? salesTotals.required
+        : toSafeNumber(liveProfitLoss.totalRevenue, 0);
+
+    const effectiveCogs =
+      toSafeNumber(liveProfitLoss.totalCostOfGoods, 0) > 0
+        ? toSafeNumber(liveProfitLoss.totalCostOfGoods, 0)
+        : computedStockInCost;
+
+    const effectiveExpenses =
+      expensesList.length > 0
+        ? totalExpenses
+        : toSafeNumber(liveProfitLoss.totalExpenses, 0);
+
+    const grossProfit = effectiveRevenue - effectiveCogs;
+    const netProfit = effectiveRevenue - effectiveExpenses;
 
     const totalDue = customersList.reduce(
-      (s, r) => s + (parseFloat(r.totalDue) || 0),
+      (s, r) => s + toSafeNumber(r.totalDue, 0),
       0
     );
 
     const totalReturnsQty = returnsList.reduce(
-      (s, r) => s + (Number(r.qty ?? r.quantity) || 0),
+      (s, r) => s + toSafeNumber(r.qty ?? r.quantity, 0),
       0
     );
 
     const totalAdjustQty = adjustmentsList.reduce(
-      (s, r) => s + (Number(r.qty ?? r.quantity ?? r.adjustmentQty) || 0),
+      (s, r) => s + toSafeNumber(r.qty ?? r.quantity ?? r.adjustmentQty, 0),
       0
     );
 
     const totalCategoryItems = categoriesList.reduce(
-      (s, r) => s + (Number(r.items ?? r.itemCount) || 0),
+      (s, r) => s + toSafeNumber(r.items ?? r.itemCount, 0),
       0
     );
 
@@ -265,21 +360,33 @@ export default function Reports() {
       sales: {
         id: 'sales',
         title: 'Sales Report',
-        description: 'View sales by date, customer and items.',
+        description: 'View sales by date, customer, paid, and remaining.',
         icon: ShoppingCart,
         iconBox: 'bg-[#2563eb] text-white shadow-sm',
-        summary: `${stockOutList.length} sales · $${totalSales.toFixed(2)}`,
-        headers: ['Date', 'Customer', 'Quantity', 'Unit Price', 'Total'],
-        rows: stockOutList.map((r) => {
-          const qty = Number(r.quantity) || 0;
-          const unitPrice = Number(r.unitPrice) || 0;
-          const total = Number(r.totalAmount ?? qty * unitPrice) || 0;
+        summary: `${salesList.length} sales · Req ${fmtMoney(
+          salesTotals.required
+        )} · Paid ${fmtMoney(salesTotals.paid)}`,
+        headers: [
+          'Date',
+          'Invoice',
+          'Customer',
+          'Qty',
+          'Required',
+          'Paid',
+          'Remaining',
+          'Status',
+        ],
+        rows: salesList.map((r) => {
+          const m = resolveSaleMetrics(r);
           return [
             formatDate(r),
-            r.customerName || r.customer || r.customerId || 'Walk-in',
-            qty,
-            `$${unitPrice.toFixed(2)}`,
-            `$${total.toFixed(2)}`,
+            r.invoice || '-',
+            r.customer || r.customerName || 'Walk-in',
+            m.qty,
+            fmtMoney(m.required),
+            fmtMoney(m.paid),
+            fmtMoney(m.remaining),
+            m.status,
           ];
         }),
       },
@@ -295,16 +402,18 @@ export default function Reports() {
         )}`,
         headers: ['Date', 'Supplier', 'Quantity', 'Unit Price', 'Total'],
         rows: stockInList.map((r) => {
-          const qty = Number(r.quantity) || 0;
-          const unitPrice = Number(r.unitPrice) || 0;
-          const total =
-            Number(r.totalCost ?? r.totalAmount ?? qty * unitPrice) || 0;
+          const qty = toSafeNumber(r.quantity, 0);
+          const unitPrice = toSafeNumber(r.unitPrice, 0);
+          const total = toSafeNumber(
+            r.totalCost ?? r.totalAmount ?? qty * unitPrice,
+            0
+          );
           return [
             formatDate(r),
             r.supplierName || r.supplier || r.supplierId || '-',
             qty,
-            `$${unitPrice.toFixed(2)}`,
-            `$${total.toFixed(2)}`,
+            fmtMoney(unitPrice),
+            fmtMoney(total),
           ];
         }),
       },
@@ -314,40 +423,36 @@ export default function Reports() {
         description: 'All business expenses.',
         icon: Wallet,
         iconBox: 'bg-[#f59e0b] text-white shadow-sm',
-        summary: `${expensesList.length} items · $${totalExpenses.toFixed(2)}`,
+        summary: `${expensesList.length} items · ${fmtMoney(totalExpenses)}`,
         headers: ['Date', 'Title', 'Category', 'Status', 'Amount'],
         rows: expensesList.map((r) => [
           formatDate(r),
           r.title || '-',
           r.category || '-',
           r.status || 'Paid',
-          `$${Number(r.amount || 0).toFixed(2)}`,
+          fmtMoney(r.amount),
         ]),
       },
       profit: {
         id: 'profit',
         title: 'Profit & Loss Report',
-        description: 'Revenue, expenses and net profit.',
+        description: 'Revenue, paid/remaining sales, expenses and net profit.',
         icon: TrendingUp,
         iconBox: 'bg-[#7c3aed] text-white shadow-sm',
-        summary: `Net Profit: ${netProfit < 0 ? '-' : ''}$${Math.abs(
-          netProfit
-        ).toFixed(2)}`,
+        summary: `Net Profit: ${netProfit < 0 ? '-' : ''}${fmtMoney(
+          Math.abs(netProfit)
+        )}`,
         headers: ['Metric', 'Value'],
         rows: [
-          ['Total Revenue (Stock Out)', `$${totalSales.toFixed(2)}`],
+          ['Total Revenue (Sales Required)', fmtMoney(effectiveRevenue)],
+          ['Sales Amount Paid (Cash Collected)', fmtMoney(salesTotals.paid)],
+          ['Sales Remaining Balance', fmtMoney(salesTotals.remaining)],
+          ['Total Cost of Goods (Stock In)', fmtMoney(effectiveCogs)],
+          ['Gross Profit (Revenue - COGS)', fmtMoney(grossProfit)],
+          ['Total Expenses', fmtMoney(effectiveExpenses)],
           [
-            'Total Cost of Goods (Stock In)',
-            `$${Number(liveProfitLoss.totalCostOfGoods || 0).toFixed(2)}`,
-          ],
-          [
-            'Gross Profit',
-            `$${Number(liveProfitLoss.grossProfit || 0).toFixed(2)}`,
-          ],
-          ['Total Expenses', `$${totalExpenses.toFixed(2)}`],
-          [
-            'Net Profit',
-            `${netProfit < 0 ? '-' : ''}$${Math.abs(netProfit).toFixed(2)}`,
+            'Net Profit (Revenue - Expenses)',
+            `${netProfit < 0 ? '-' : ''}${fmtMoney(Math.abs(netProfit))}`,
           ],
           ...(profitLossList.length > 0
             ? [['Saved Periods Count', String(profitLossList.length)]]
@@ -424,7 +529,7 @@ export default function Reports() {
         description: 'Customer balances and contact details.',
         icon: Package,
         iconBox: 'bg-[#0d9488] text-white shadow-sm',
-        summary: `${customersList.length} customers · Due: $${totalDue.toFixed(2)}`,
+        summary: `${customersList.length} customers · Due: ${fmtMoney(totalDue)}`,
         headers: ['Full Name', 'Phone', 'Email', 'Address', 'Status'],
         rows: customersList.map((r) => [
           r.fullName || r.fullname || r.name || '-',
@@ -436,6 +541,7 @@ export default function Reports() {
       },
     };
   }, [
+    salesList,
     stockInList,
     stockOutList,
     expensesList,
@@ -493,7 +599,9 @@ export default function Reports() {
       lines.push('');
     });
 
-    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const blob = new Blob([lines.join('\n')], {
+      type: 'text/csv;charset=utf-8;',
+    });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
@@ -700,7 +808,7 @@ export default function Reports() {
 
       {activeReport && (
         <div className="print-modal-overlay fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4">
-          <div className="print-modal-card bg-white rounded-2xl border border-gray-200 w-full max-w-3xl overflow-hidden shadow-xl">
+          <div className="print-modal-card bg-white rounded-2xl border border-gray-200 w-full max-w-4xl overflow-hidden shadow-xl">
             <div className="px-5 py-4 border-b border-gray-100 flex items-center justify-between">
               <div>
                 <h3 className="font-extrabold text-[#072916] text-base">
@@ -752,7 +860,7 @@ export default function Reports() {
                   <thead>
                     <tr className="border-b border-gray-200 text-gray-700 font-bold">
                       {activeReport.headers.map((h) => (
-                        <th key={h} className="py-2.5 px-3">
+                        <th key={h} className="py-2.5 px-3 whitespace-nowrap">
                           {h}
                         </th>
                       ))}
@@ -762,7 +870,10 @@ export default function Reports() {
                     {activeReport.rows.map((row, rIdx) => (
                       <tr key={rIdx} className="border-b border-gray-100">
                         {row.map((cell, cIdx) => (
-                          <td key={cIdx} className="py-2.5 px-3 text-gray-800">
+                          <td
+                            key={cIdx}
+                            className="py-2.5 px-3 text-gray-800 whitespace-nowrap"
+                          >
                             {cell}
                           </td>
                         ))}
