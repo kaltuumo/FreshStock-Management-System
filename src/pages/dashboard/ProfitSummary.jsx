@@ -3,7 +3,9 @@ import { Trophy } from 'lucide-react';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts';
 import { getAllExpenses } from '../../api/expensesApi';
 import { getStockIn } from '../../api/StockInApi';
+import stockOutApi from '../../api/stockOutApi';
 import { getSales } from '../../api/salesApi';
+import { returnsApi } from '../../api/returnsApi';
 
 const toSafeNumber = (val, fallback = 0) => {
   if (typeof val === 'number') return Number.isFinite(val) ? val : fallback;
@@ -30,7 +32,19 @@ const extractList = (payload, extraKeys = []) => {
   if (Array.isArray(payload)) return payload;
   if (!payload || typeof payload !== 'object') return [];
 
-  const keys = ['data', 'result', 'sales', 'history', 'expenses', 'stockIns', ...extraKeys];
+  const keys = [
+    'data',
+    'result',
+    'sales',
+    'history',
+    'expenses',
+    'stockIns',
+    'stockOuts',
+    'stockout',
+    'returns',
+    'items',
+    ...extraKeys,
+  ];
   for (const key of keys) {
     if (Array.isArray(payload[key])) return payload[key];
     if (Array.isArray(payload?.data?.[key])) return payload.data[key];
@@ -39,11 +53,23 @@ const extractList = (payload, extraKeys = []) => {
   return [];
 };
 
-const getQuantity = (item) =>
-  toSafeNumber(
-    item?.qty ?? item?.quantity ?? item?.totalQty ?? item?.count ?? 0,
-    0
-  );
+const getQuantity = (item) => {
+  if (!item || typeof item !== 'object') return 0;
+  const direct =
+    item.quantity ??
+    item.qty ??
+    item.totalQty ??
+    item.totalQuantity ??
+    item.soldQty ??
+    item.soldQuantity ??
+    item.unitsSold ??
+    item.count;
+
+  if (direct !== undefined && direct !== null && direct !== '') {
+    return toSafeNumber(direct, 0);
+  }
+  return 0;
+};
 
 const getExpenseAmount = (item) =>
   toSafeNumber(
@@ -91,6 +117,7 @@ export default function ProfitSummary({
     sales: 0,
     expenses: 0,
     currentStock: 0,
+    totalReturnsQty: 0,
     netProfit: 0,
     loading: !hasExternalSummary,
     errorMsg: '',
@@ -108,6 +135,7 @@ export default function ProfitSummary({
         sales: s,
         expenses: e,
         currentStock: cs,
+        totalReturnsQty: 0,
         netProfit: np,
         loading: false,
         errorMsg: '',
@@ -121,18 +149,28 @@ export default function ProfitSummary({
       setSummary((prev) => ({ ...prev, loading: true, errorMsg: '' }));
 
       try {
-        const [salesSettled, expensesSettled, stockInSettled] =
-          await Promise.allSettled([
-            getSales(),
-            getAllExpenses(),
-            getStockIn(),
-          ]);
+        const [
+          salesSettled,
+          expensesSettled,
+          stockInSettled,
+          stockOutListSettled,
+          stockOutStatsSettled,
+          returnsSettled,
+        ] = await Promise.allSettled([
+          getSales(),
+          getAllExpenses(),
+          getStockIn(),
+          stockOutApi.getAll(),
+          stockOutApi.getStatistics(),
+          returnsApi.getAllReturns(),
+        ]);
 
         if (cancelled) return;
 
+        // 1) Sales
         const salesPayload =
           salesSettled.status === 'fulfilled' ? salesSettled.value : null;
-        const salesList = extractList(salesPayload).filter(
+        const salesList = extractList(salesPayload, ['sales', 'items']).filter(
           (sale) => String(sale?.status || '').toLowerCase() !== 'cancelled'
         );
 
@@ -149,9 +187,10 @@ export default function ProfitSummary({
               ? toSafeNumber(apiStats.totalSales, computedSales)
               : computedSales;
 
+        // 2) Expenses
         const expensesList =
           expensesSettled.status === 'fulfilled'
-            ? extractList(expensesSettled.value)
+            ? extractList(expensesSettled.value, ['expenses'])
             : [];
         const computedExpenses = expensesList.reduce(
           (sum, item) => sum + getExpenseAmount(item),
@@ -162,35 +201,88 @@ export default function ProfitSummary({
             ? toSafeNumber(expensesTotal, computedExpenses)
             : computedExpenses;
 
+        // 3) Stock In
         const stockInList =
           stockInSettled.status === 'fulfilled'
-            ? extractList(stockInSettled.value)
+            ? extractList(stockInSettled.value, ['stockIns'])
             : [];
         const totalStockInQty = stockInList.reduce(
           (sum, item) => sum + getQuantity(item),
           0
         );
-        const totalStockOutQty = salesList.reduce(
+
+        // 4) Stock Out
+        const stockOutList =
+          stockOutListSettled.status === 'fulfilled'
+            ? extractList(stockOutListSettled.value, [
+                'stockOuts',
+                'stockout',
+                'items',
+              ]).filter(
+                (row) => String(row?.status || '').toLowerCase() !== 'cancelled'
+              )
+            : [];
+        const computedStockOutQty = stockOutList.reduce(
+          (sum, row) => sum + getQuantity(row),
+          0
+        );
+        const stockOutApiStats =
+          stockOutStatsSettled.status === 'fulfilled'
+            ? stockOutStatsSettled.value?.data ||
+              stockOutStatsSettled.value ||
+              {}
+            : {};
+        const apiOutQty = toSafeNumber(
+          stockOutApiStats.totalQuantity ?? stockOutApiStats.totalStockOut,
+          0
+        );
+        const resolvedStockOutQty =
+          stockOutList.length > 0 ? computedStockOutQty : apiOutQty;
+
+        // 5) Sales Qty
+        const totalSalesQty = salesList.reduce(
           (sum, sale) => sum + getQuantity(sale),
           0
         );
 
+        // 6) Customer Returns
+        const returnsList =
+          returnsSettled.status === 'fulfilled'
+            ? extractList(returnsSettled.value, ['returns'])
+            : [];
+        const totalReturnsQty = returnsList
+          .filter(
+            (row) =>
+              String(row?.type || '').toLowerCase() === 'customer' &&
+              String(row?.status || '').toLowerCase() !== 'rejected' &&
+              String(row?.status || '').toLowerCase() !== 'cancelled'
+          )
+          .reduce((sum, row) => sum + getQuantity(row), 0);
+
         const computedCurrentStock =
           currentStock !== undefined
             ? toSafeNumber(currentStock, 0)
-            : Math.max(0, totalStockInQty - totalStockOutQty);
+            : Math.max(
+                0,
+                totalStockInQty -
+                  resolvedStockOutQty -
+                  totalSalesQty -
+                  totalReturnsQty
+              );
 
         const computedNetProfit = sales - expenses;
 
         const allRejected =
           salesSettled.status === 'rejected' &&
           expensesSettled.status === 'rejected' &&
-          stockInSettled.status === 'rejected';
+          stockInSettled.status === 'rejected' &&
+          stockOutListSettled.status === 'rejected';
 
         setSummary({
           sales,
           expenses,
           currentStock: computedCurrentStock,
+          totalReturnsQty,
           netProfit: computedNetProfit,
           loading: false,
           errorMsg: allRejected
@@ -330,9 +422,16 @@ export default function ProfitSummary({
               <span className="w-3 h-3 rounded-full bg-[#2563eb]" />
               Current Stock
             </span>
-            <span className="font-bold text-gray-900">
-              {displayCurrentStock}
-            </span>
+            <div className="text-right">
+              <span className="font-bold text-gray-900">
+                {displayCurrentStock}
+              </span>
+              {summary.totalReturnsQty > 0 && (
+                <p className="text-[11px] font-semibold text-rose-600">
+                  -{formatNumber(summary.totalReturnsQty)} returns
+                </p>
+              )}
+            </div>
           </div>
         </div>
       </div>
