@@ -67,6 +67,12 @@ function formatDate(item) {
   );
 }
 
+function normalizeStatus(row) {
+  return String(row?.status ?? row?.returnStatus ?? row?.approvalStatus ?? '')
+    .trim()
+    .toLowerCase();
+}
+
 function extractArray(payload, keys = []) {
   if (Array.isArray(payload)) return payload;
   if (!payload || typeof payload !== 'object') return [];
@@ -179,7 +185,7 @@ export default function Reports() {
 
       if (salesRes.status === 'fulfilled') {
         const validSales = extractArray(salesRes.value.data, ['sales']).filter(
-          (r) => String(r?.status || '').toLowerCase() !== 'cancelled'
+          (r) => normalizeStatus(r) !== 'cancelled'
         );
         setSalesList(validSales);
       } else {
@@ -280,11 +286,15 @@ export default function Reports() {
   };
 
   const reportData = useMemo(() => {
+    const validStockOutList = stockOutList.filter(
+      (r) => normalizeStatus(r) !== 'cancelled'
+    );
+
     const totalInQty = stockInList.reduce(
       (s, r) => s + toSafeNumber(r.quantity, 0),
       0
     );
-    const totalOutQty = stockOutList.reduce(
+    const totalOutQty = validStockOutList.reduce(
       (s, r) => s + toSafeNumber(r.quantity, 0),
       0
     );
@@ -304,12 +314,13 @@ export default function Reports() {
     const salesTotals = salesList.reduce(
       (acc, r) => {
         const m = resolveSaleMetrics(r);
+        acc.qty += m.qty;
         acc.required += m.required;
         acc.paid += m.paid;
         acc.remaining += m.remaining;
         return acc;
       },
-      { required: 0, paid: 0, remaining: 0 }
+      { qty: 0, required: 0, paid: 0, remaining: 0 }
     );
 
     const totalExpenses = expensesList.reduce(
@@ -317,7 +328,6 @@ export default function Reports() {
       0
     );
 
-    // Profit & Loss sax ah: Revenue (Sales) - Cost of Goods - Expenses
     const effectiveRevenue =
       salesList.length > 0
         ? salesTotals.required
@@ -341,9 +351,18 @@ export default function Reports() {
       0
     );
 
+    const approvedReturnsQty = returnsList
+      .filter((r) => normalizeStatus(r) === 'approved')
+      .reduce((s, r) => s + toSafeNumber(r.qty ?? r.quantity, 0), 0);
+
     const totalReturnsQty = returnsList.reduce(
       (s, r) => s + toSafeNumber(r.qty ?? r.quantity, 0),
       0
+    );
+
+    const availableStockQty = Math.max(
+      0,
+      totalInQty - totalOutQty - salesTotals.qty - approvedReturnsQty
     );
 
     const totalAdjustQty = adjustmentsList.reduce(
@@ -363,7 +382,7 @@ export default function Reports() {
         description: 'View sales by date, customer, paid, and remaining.',
         icon: ShoppingCart,
         iconBox: 'bg-[#2563eb] text-white shadow-sm',
-        summary: `${salesList.length} sales · Req ${fmtMoney(
+        summary: `${salesList.length} sales · Qty ${salesTotals.qty} · Req ${fmtMoney(
           salesTotals.required
         )} · Paid ${fmtMoney(salesTotals.paid)}`,
         headers: [
@@ -393,14 +412,37 @@ export default function Reports() {
       stock: {
         id: 'stock',
         title: 'Stock Report',
-        description: 'Current stock and inventory details.',
+        description:
+          'Stock in, stock out, sales qty, approved returns, and available stock.',
         icon: Package,
         iconBox: 'bg-[#16a34a] text-white shadow-sm',
-        summary: `In: ${totalInQty} · Out: ${totalOutQty} · Available: ${Math.max(
-          totalInQty - totalOutQty,
-          0
-        )}`,
-        headers: ['Date', 'Supplier', 'Quantity', 'Unit Price', 'Total'],
+        summary: `In: ${totalInQty} · Out: ${totalOutQty} · Sales Qty: ${salesTotals.qty} · Approved Returns: ${approvedReturnsQty} · Available: ${availableStockQty}`,
+        stats: [
+          { label: 'Stock In Qty', value: totalInQty.toLocaleString() },
+          { label: 'Stock Out Qty', value: totalOutQty.toLocaleString() },
+          {
+            label: 'Total Sales Qty',
+            value: salesTotals.qty.toLocaleString(),
+          },
+          {
+            label: 'Approved Returns',
+            value: `-${approvedReturnsQty.toLocaleString()}`,
+          },
+          {
+            label: 'Available Stock',
+            value: availableStockQty.toLocaleString(),
+          },
+        ],
+        headers: [
+          'Date',
+          'Supplier',
+          'Quantity',
+          'Unit Price',
+          'Total',
+          'Stock Out (Ref)',
+          'Sales Qty (Ref)',
+          'Approved Returns (Ref)',
+        ],
         rows: stockInList.map((r) => {
           const qty = toSafeNumber(r.quantity, 0);
           const unitPrice = toSafeNumber(r.unitPrice, 0);
@@ -414,6 +456,9 @@ export default function Reports() {
             qty,
             fmtMoney(unitPrice),
             fmtMoney(total),
+            totalOutQty,
+            salesTotals.qty,
+            `-${approvedReturnsQty}`,
           ];
         }),
       },
@@ -465,7 +510,7 @@ export default function Reports() {
         description: 'Customer and supplier returned items.',
         icon: RotateCcw,
         iconBox: 'bg-[#e11d48] text-white shadow-sm',
-        summary: `${returnsList.length} returns · Qty: ${totalReturnsQty}`,
+        summary: `${returnsList.length} returns · Approved: ${approvedReturnsQty} · All Qty: ${totalReturnsQty}`,
         headers: ['Date', 'Return No.', 'Type', 'Product', 'Qty', 'Status'],
         rows: returnsList.map((r) => [
           formatDate(r),
@@ -808,7 +853,7 @@ export default function Reports() {
 
       {activeReport && (
         <div className="print-modal-overlay fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4">
-          <div className="print-modal-card bg-white rounded-2xl border border-gray-200 w-full max-w-4xl overflow-hidden shadow-xl">
+          <div className="print-modal-card bg-white rounded-2xl border border-gray-200 w-full max-w-5xl overflow-hidden shadow-xl">
             <div className="px-5 py-4 border-b border-gray-100 flex items-center justify-between">
               <div>
                 <h3 className="font-extrabold text-[#072916] text-base">
@@ -846,7 +891,26 @@ export default function Reports() {
               </div>
             </div>
 
-            <div className="print-modal-body p-5 max-h-96 overflow-auto">
+            <div className="print-modal-body p-5 max-h-[28rem] overflow-auto">
+              {Array.isArray(activeReport.stats) &&
+                activeReport.stats.length > 0 && (
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 mb-4">
+                    {activeReport.stats.map((st) => (
+                      <div
+                        key={st.label}
+                        className="rounded-xl border border-gray-200 bg-gray-50/70 px-3.5 py-2.5"
+                      >
+                        <p className="text-[11px] font-semibold text-gray-500">
+                          {st.label}
+                        </p>
+                        <p className="text-base font-extrabold text-[#072916] mt-0.5">
+                          {st.value}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
               {loading ? (
                 <p className="text-sm text-gray-500 text-center py-8">
                   Soo raraya xogta report-ka...
