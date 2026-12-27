@@ -120,6 +120,7 @@ export default function AddReturn({
               >
                 <option value="Pending">Pending</option>
                 <option value="Approved">Approved</option>
+                <option value="Cancelled">Cancelled</option>
               </select>
             </div>
           </div>

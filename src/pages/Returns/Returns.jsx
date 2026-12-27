@@ -114,7 +114,8 @@ export default function Returns() {
         !q ||
         String(item.returnNo || "").toLowerCase().includes(q) ||
         String(item.product || "").toLowerCase().includes(q) ||
-        String(item.reason || "").toLowerCase().includes(q);
+        String(item.reason || "").toLowerCase().includes(q) ||
+        String(item.note || "").toLowerCase().includes(q);
       return matchesType && matchesStatus && matchesSearch;
     });
   }, [returnsList, activeTab, statusFilter, searchTerm]);
@@ -150,7 +151,17 @@ export default function Returns() {
     const rows = [
       [`FRESHSTOCK - ${label.toUpperCase()} REPORT`],
       [""],
-      ["#", "Return No.", "Type", "Product", "Qty", "Date", "Status", "Reason"],
+      [
+        "#",
+        "Return No.",
+        "Type",
+        "Product",
+        "Qty",
+        "Date",
+        "Status",
+        "Reason",
+        "Note",
+      ],
       ...filteredReturns.map((item, idx) => [
         idx + 1,
         item.returnNo || "-",
@@ -160,6 +171,7 @@ export default function Returns() {
         item.date || item.createdDate || "-",
         item.status || "Pending",
         item.reason || "-",
+        item.note || "-",
       ]),
     ];
     downloadCsv(rows, `${label}.csv`);
@@ -326,7 +338,7 @@ export default function Returns() {
                   type="text"
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
-                  placeholder="Search return no or product..."
+                  placeholder="Search return no, product, reason, note..."
                   className="pl-9 pr-3 py-2 text-sm bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500"
                 />
               </div>
@@ -417,8 +429,13 @@ export default function Returns() {
                           <td className="py-4 px-5 font-medium text-slate-800">
                             <div>{item.product}</div>
                             {item.reason && (
+                              <div className="text-xs text-slate-500">
+                                Reason: {item.reason}
+                              </div>
+                            )}
+                            {item.note && (
                               <div className="text-xs text-slate-400">
-                                {item.reason}
+                                Note: {item.note}
                               </div>
                             )}
                           </td>
@@ -615,6 +632,12 @@ export default function Returns() {
               <th className="border border-slate-300 px-3 py-2 text-left">
                 Status
               </th>
+              <th className="border border-slate-300 px-3 py-2 text-left">
+                Reason
+              </th>
+              <th className="border border-slate-300 px-3 py-2 text-left">
+                Note
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -632,10 +655,16 @@ export default function Returns() {
                   {item.qty}
                 </td>
                 <td className="border border-slate-300 px-3 py-2">
-                  {item.date || "-"}
+                  {item.date || item.createdDate || "-"}
                 </td>
                 <td className="border border-slate-300 px-3 py-2">
                   {item.status}
+                </td>
+                <td className="border border-slate-300 px-3 py-2">
+                  {item.reason || "-"}
+                </td>
+                <td className="border border-slate-300 px-3 py-2">
+                  {item.note || "-"}
                 </td>
               </tr>
             ))}

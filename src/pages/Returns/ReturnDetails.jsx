@@ -10,8 +10,6 @@ export default function ReturnDetails({
 }) {
   if (!item) return null;
 
-  const itemId = item._id || item.id;
-
   return (
     <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4 no-print">
       <div className="bg-white rounded-2xl w-full max-w-sm p-6 shadow-xl border border-slate-100">
@@ -50,18 +48,18 @@ export default function ReturnDetails({
             <span className="text-slate-500">Status:</span>
             <span className="font-semibold">{item.status}</span>
           </div>
-          {item.reason && (
-            <div className="flex justify-between gap-4">
-              <span className="text-slate-500">Reason:</span>
-              <span className="text-right">{item.reason}</span>
-            </div>
-          )}
-          {item.note && (
-            <div className="flex justify-between gap-4">
-              <span className="text-slate-500">Note:</span>
-              <span className="text-right">{item.note}</span>
-            </div>
-          )}
+          <div className="flex justify-between gap-4">
+            <span className="text-slate-500">Reason:</span>
+            <span className="text-right font-medium text-slate-800">
+              {item.reason || "-"}
+            </span>
+          </div>
+          <div className="flex justify-between gap-4">
+            <span className="text-slate-500">Note:</span>
+            <span className="text-right text-slate-700">
+              {item.note || "-"}
+            </span>
+          </div>
         </div>
 
         <div className="flex flex-wrap justify-end gap-2 mt-4">

@@ -28,6 +28,11 @@ const formatCurrency = (val) => {
 
 const formatNumber = (val) => toSafeNumber(val, 0).toLocaleString();
 
+const normalizeStatus = (row) =>
+  String(row?.status ?? row?.returnStatus ?? row?.approvalStatus ?? '')
+    .trim()
+    .toLowerCase();
+
 const extractList = (payload, extraKeys = []) => {
   if (Array.isArray(payload)) return payload;
   if (!payload || typeof payload !== 'object') return [];
@@ -118,6 +123,7 @@ export default function ProfitSummary({
     expenses: 0,
     currentStock: 0,
     totalReturnsQty: 0,
+    pendingReturnsQty: 0,
     netProfit: 0,
     loading: !hasExternalSummary,
     errorMsg: '',
@@ -136,6 +142,7 @@ export default function ProfitSummary({
         expenses: e,
         currentStock: cs,
         totalReturnsQty: 0,
+        pendingReturnsQty: 0,
         netProfit: np,
         loading: false,
         errorMsg: '',
@@ -159,7 +166,7 @@ export default function ProfitSummary({
         ] = await Promise.allSettled([
           getSales(),
           getAllExpenses(),
-          getStockIn(),
+          getStockIn('/all-stockin'),
           stockOutApi.getAll(),
           stockOutApi.getStatistics(),
           returnsApi.getAllReturns(),
@@ -171,7 +178,7 @@ export default function ProfitSummary({
         const salesPayload =
           salesSettled.status === 'fulfilled' ? salesSettled.value : null;
         const salesList = extractList(salesPayload, ['sales', 'items']).filter(
-          (sale) => String(sale?.status || '').toLowerCase() !== 'cancelled'
+          (sale) => normalizeStatus(sale) !== 'cancelled'
         );
 
         const computedSales = salesList.reduce(
@@ -218,9 +225,7 @@ export default function ProfitSummary({
                 'stockOuts',
                 'stockout',
                 'items',
-              ]).filter(
-                (row) => String(row?.status || '').toLowerCase() !== 'cancelled'
-              )
+              ]).filter((row) => normalizeStatus(row) !== 'cancelled')
             : [];
         const computedStockOutQty = stockOutList.reduce(
           (sum, row) => sum + getQuantity(row),
@@ -245,18 +250,18 @@ export default function ProfitSummary({
           0
         );
 
-        // 6) Customer Returns
+        // 6) Returns: Kaliya Approved ayaa laga jarayaa Current Stock
         const returnsList =
           returnsSettled.status === 'fulfilled'
             ? extractList(returnsSettled.value, ['returns'])
             : [];
-        const totalReturnsQty = returnsList
-          .filter(
-            (row) =>
-              String(row?.type || '').toLowerCase() === 'customer' &&
-              String(row?.status || '').toLowerCase() !== 'rejected' &&
-              String(row?.status || '').toLowerCase() !== 'cancelled'
-          )
+
+        const totalApprovedReturnsQty = returnsList
+          .filter((row) => normalizeStatus(row) === 'approved')
+          .reduce((sum, row) => sum + getQuantity(row), 0);
+
+        const pendingReturnsQty = returnsList
+          .filter((row) => normalizeStatus(row) === 'pending')
           .reduce((sum, row) => sum + getQuantity(row), 0);
 
         const computedCurrentStock =
@@ -267,7 +272,7 @@ export default function ProfitSummary({
                 totalStockInQty -
                   resolvedStockOutQty -
                   totalSalesQty -
-                  totalReturnsQty
+                  totalApprovedReturnsQty
               );
 
         const computedNetProfit = sales - expenses;
@@ -282,7 +287,8 @@ export default function ProfitSummary({
           sales,
           expenses,
           currentStock: computedCurrentStock,
-          totalReturnsQty,
+          totalReturnsQty: totalApprovedReturnsQty,
+          pendingReturnsQty,
           netProfit: computedNetProfit,
           loading: false,
           errorMsg: allRejected
@@ -426,11 +432,15 @@ export default function ProfitSummary({
               <span className="font-bold text-gray-900">
                 {displayCurrentStock}
               </span>
-              {summary.totalReturnsQty > 0 && (
+              {summary.totalReturnsQty > 0 ? (
                 <p className="text-[11px] font-semibold text-rose-600">
-                  -{formatNumber(summary.totalReturnsQty)} returns
+                  -{formatNumber(summary.totalReturnsQty)} approved returns
                 </p>
-              )}
+              ) : summary.pendingReturnsQty > 0 ? (
+                <p className="text-[11px] font-medium text-amber-600">
+                  {formatNumber(summary.pendingReturnsQty)} pending
+                </p>
+              ) : null}
             </div>
           </div>
         </div>
