@@ -15,11 +15,53 @@ import {
 } from 'lucide-react';
 import { getAllCustomers } from '../../api/customersApi';
 
+class ModalErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
+
+  static getDerivedStateFromError(error) {
+    return { hasError: true, message: error?.message || 'Modal error' };
+  }
+
+  componentDidCatch(error) {
+    console.error('AddCustomers modal error:', error);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="fixed inset-0 z-[999] bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-red-200 max-w-md w-full p-5 shadow-xl">
+            <h3 className="text-base font-extrabold text-red-700">
+              AddCustomer modal-ka cilad ayaa ku jirta
+            </h3>
+            <p className="text-xs text-gray-600 mt-2 break-words">
+              {this.state.message}
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                this.setState({ hasError: false, message: '' });
+                this.props.onClose?.();
+              }}
+              className="mt-4 bg-[#0b7a3e] text-white text-xs font-semibold px-4 py-2 rounded-xl cursor-pointer"
+            >
+              Close
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export default function Customers() {
   const [activeTab, setActiveTab] = useState('customers');
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
-  // Pagination state
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(8);
 
@@ -57,14 +99,21 @@ export default function Customers() {
     setCurrentPage(1);
   }, [pageSize]);
 
-  const handleCreated = (savedDoc) => {
+  const handleOpenAdd = () => {
+    setViewingCustomer(null);
+    setUpdatingCustomer(null);
+    setDeletingCustomer(null);
+    setIsAddOpen(true);
+  };
+
+  const handleCreated = async (savedDoc) => {
+    setIsAddOpen(false);
     if (!savedDoc) {
-      fetchCustomers();
+      await fetchCustomers();
       return;
     }
     setCustomers((prev) => [savedDoc, ...prev]);
     setCurrentPage(1);
-    setIsAddOpen(false);
   };
 
   const handleUpdated = (updatedDoc) => {
@@ -103,11 +152,9 @@ export default function Customers() {
         setSidebarOpen={setSidebarOpen}
       />
 
-      {/* MAIN CONTENT */}
       <div className="flex-1 bg-white p-5 md:p-7 overflow-y-auto">
         <Topbar setSidebarOpen={setSidebarOpen} />
 
-        {/* Page Header */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6">
           <div className="flex items-center gap-3.5">
             <div className="w-12 h-12 rounded-2xl bg-[#e6f9ed] border border-[#c6efd5] text-[#16a34a] flex items-center justify-center shrink-0">
@@ -147,8 +194,8 @@ export default function Customers() {
 
             <button
               type="button"
-              onClick={() => setIsAddOpen(true)}
-              className="inline-flex items-center gap-2 bg-[#0b7a3e] hover:bg-[#096232] text-white font-semibold text-sm px-5 py-2.5 rounded-xl shadow-sm transition cursor-pointer"
+              onClick={handleOpenAdd}
+              className="relative z-20 inline-flex items-center gap-2 bg-[#0b7a3e] hover:bg-[#096232] text-white font-semibold text-sm px-5 py-2.5 rounded-xl shadow-sm transition cursor-pointer"
             >
               <Plus className="w-4 h-4" strokeWidth={2.5} />
               <span>Add Customer</span>
@@ -162,7 +209,6 @@ export default function Customers() {
           </div>
         )}
 
-        {/* Customers Table Card */}
         <div className="bg-white rounded-2xl border border-gray-200/90 shadow-sm overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-sm">
@@ -274,7 +320,6 @@ export default function Customers() {
             </table>
           </div>
 
-          {/* Pagination Footer */}
           {!loading && customers.length > 0 && (
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 px-5 py-4 border-t border-gray-100 bg-[#fafcfb] text-xs text-gray-600">
               <p>
@@ -331,7 +376,6 @@ export default function Customers() {
         </div>
       </div>
 
-      {/* Customer Details Modal */}
       <CustomerDetails
         isOpen={Boolean(viewingCustomer)}
         customer={viewingCustomer}
@@ -346,14 +390,18 @@ export default function Customers() {
         }}
       />
 
-      {/* Add Customer Modal */}
-      <AddCustomers
-        isOpen={isAddOpen}
-        onClose={() => setIsAddOpen(false)}
-        onSave={handleCreated}
-      />
+      {isAddOpen && (
+        <ModalErrorBoundary onClose={() => setIsAddOpen(false)}>
+          <AddCustomers
+            isOpen={isAddOpen}
+            open={isAddOpen}
+            onClose={() => setIsAddOpen(false)}
+            onSave={handleCreated}
+            onCreated={handleCreated}
+          />
+        </ModalErrorBoundary>
+      )}
 
-      {/* Update Customer Modal */}
       <UpdateCustomer
         isOpen={Boolean(updatingCustomer)}
         onClose={() => setUpdatingCustomer(null)}
@@ -361,7 +409,6 @@ export default function Customers() {
         onUpdated={handleUpdated}
       />
 
-      {/* Delete Customer Modal */}
       <DeleteCustomer
         isOpen={Boolean(deletingCustomer)}
         onClose={() => setDeletingCustomer(null)}
