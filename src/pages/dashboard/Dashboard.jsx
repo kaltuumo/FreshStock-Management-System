@@ -1,17 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import Sidebar from '../../components/Sidebar';
-import ProfitSummary from './ProfitSummary';
-import RecentActivities from './RecentActivities';
 import Topbar from '../../components/Topbar';
 import StateCard from './StateCard';
-import {
-  Calendar,
-  ChevronDown,
-  TrendingUp,
-  Wallet,
-  ArrowUpRight,
-  X,
-} from 'lucide-react';
+import RecentActivities from './RecentActivities';
+import ProfitSummary from './ProfitSummary';
+import FinancialCards from './FinancialCards';
+import { Calendar, ChevronDown, X } from 'lucide-react';
 
 const MONTHS = [
   'Jan',
@@ -40,6 +34,13 @@ function formatDisplayDate(isoDate) {
 export default function Dashboard() {
   const [activeTab, setActiveTab] = useState('dashboard');
   const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  const [dashboardStats, setDashboardStats] = useState({
+    totalStockIn: 0,
+    totalSalesQty: 0,
+    totalStockOut: 0,
+    currentStock: 0,
+  });
 
   // Date range: 1-Dec-2026 -> 26-Dec-2026
   const [startDate, setStartDate] = useState('2026-12-01');
@@ -75,7 +76,7 @@ export default function Dashboard() {
       />
 
       {/* MAIN CONTENT */}
-      <div className="flex-1 bg-[#f8faf9] p-5 md:p-7 overflow-y-auto">
+      <div className="flex-1 min-w-0 bg-[#f8faf9] p-5 md:p-7 overflow-y-auto">
         {/* Top Navbar */}
         <Topbar setSidebarOpen={setSidebarOpen} />
 
@@ -90,7 +91,7 @@ export default function Dashboard() {
             </p>
           </div>
 
-          {/* Full-Year Date Range Picker (e.g. 1-Dec-2026 -> 26-Dec-2026) */}
+          {/* Full-Year Date Range Picker */}
           <div className="relative self-start sm:self-auto">
             <button
               type="button"
@@ -197,56 +198,41 @@ export default function Dashboard() {
           </div>
         </div>
 
-        {/* 4 KPI Cards */}
+        {/* KPI Cards */}
         <div className="mb-6">
-          <StateCard dateFilter={filterPayload} />
+          <StateCard
+            dateFilter={filterPayload}
+            onStatsChange={setDashboardStats}
+          />
         </div>
 
-        {/* Charts / Activities & Profit Summary Row */}
-        <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 mb-6">
-          <div className="lg:col-span-7">
-            <RecentActivities dateFilter={filterPayload} />
+        {/* Recent Activities & Profit Summary Row */}
+        <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch mb-6">
+          <div className="lg:col-span-6 min-w-0 flex">
+            <div className="w-full [&>div]:max-w-none [&>div]:h-full">
+              <RecentActivities
+                dateFilter={filterPayload}
+                limit={5}
+                onViewAll={() => setActiveTab('activities')}
+              />
+            </div>
           </div>
-          <div className="lg:col-span-5">
-            <ProfitSummary dateFilter={filterPayload} />
+
+          <div className="lg:col-span-6 min-w-0 flex">
+            <div className="w-full [&>div]:h-full">
+              <ProfitSummary
+                dateFilter={filterPayload}
+                currentStock={dashboardStats.currentStock}
+              />
+            </div>
           </div>
         </section>
 
-        {/* Bottom Row */}
-        <section className="grid grid-cols-1 md:grid-cols-3 gap-5">
-          <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 flex items-center gap-4">
-            <div className="w-12 h-12 rounded-xl bg-emerald-50 text-[#16a34a] flex items-center justify-center shrink-0">
-              <TrendingUp className="w-6 h-6" strokeWidth={2.2} />
-            </div>
-            <div>
-              <p className="text-xs font-semibold text-gray-500">Total Revenue</p>
-              <p className="text-2xl font-extrabold text-[#0f172a] mt-0.5">$20.00</p>
-              <p className="text-[11px] text-gray-400">{rangeLabel}</p>
-            </div>
-          </div>
-
-          <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 flex items-center gap-4">
-            <div className="w-12 h-12 rounded-xl bg-emerald-50 text-[#16a34a] flex items-center justify-center shrink-0">
-              <Wallet className="w-6 h-6" strokeWidth={2.2} />
-            </div>
-            <div>
-              <p className="text-xs font-semibold text-gray-500">Total Expenses</p>
-              <p className="text-2xl font-extrabold text-[#0f172a] mt-0.5">$20.00</p>
-              <p className="text-[11px] text-gray-400">{rangeLabel}</p>
-            </div>
-          </div>
-
-          <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 flex items-center gap-4">
-            <div className="w-12 h-12 rounded-xl bg-emerald-50 text-[#16a34a] flex items-center justify-center shrink-0">
-              <ArrowUpRight className="w-6 h-6" strokeWidth={2.2} />
-            </div>
-            <div>
-              <p className="text-xs font-semibold text-gray-500">Net Profit</p>
-              <p className="text-2xl font-extrabold text-[#0f172a] mt-0.5">$0.00</p>
-              <p className="text-[11px] text-gray-400">{rangeLabel}</p>
-            </div>
-          </div>
-        </section>
+        {/* Bottom Financial Cards */}
+        <FinancialCards
+          rangeLabel={rangeLabel}
+          dateFilter={filterPayload}
+        />
       </div>
     </div>
   );

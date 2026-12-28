@@ -381,12 +381,18 @@ export default function ProfitSummary({
                 cy="50%"
                 innerRadius={52}
                 outerRadius={76}
-                paddingAngle={2}
+                paddingAngle={0}
+                cornerRadius={0}
                 dataKey="value"
                 stroke="none"
+                isAnimationActive={false}
               >
                 {chartData.map((entry, index) => (
-                  <Cell key={`cell-${index}`} fill={entry.color} />
+                  <Cell
+                    key={`cell-${index}`}
+                    fill={entry.color}
+                    stroke="none"
+                  />
                 ))}
               </Pie>
               <Tooltip
@@ -423,7 +429,7 @@ export default function ProfitSummary({
             </span>
             <span className="font-bold text-gray-900">{displayExpenses}</span>
           </div>
-          <div className="flex items-center justify-between gap-8 text-sm pt-2 border-t border-gray-100">
+          <div className="flex items-center justify-between gap-8 text-sm pt-2">
             <span className="flex items-center gap-2 text-gray-700 font-medium">
               <span className="w-3 h-3 rounded-full bg-[#2563eb]" />
               Current Stock

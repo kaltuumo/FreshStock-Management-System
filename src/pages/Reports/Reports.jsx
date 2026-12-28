@@ -53,11 +53,14 @@ const toSafeNumber = (val, fallback = 0) => {
   return fallback;
 };
 
-const fmtMoney = (v) =>
-  `$${toSafeNumber(v, 0).toLocaleString('en-US', {
+const fmtMoney = (v) => {
+  const num = toSafeNumber(v, 0);
+  const sign = num < 0 ? '-' : '';
+  return `${sign}$${Math.abs(num).toLocaleString('en-US', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;
+};
 
 function formatDate(item) {
   return (
@@ -123,6 +126,17 @@ function resolveSaleMetrics(row) {
   return { qty, unitPrice, required, paid, remaining, status };
 }
 
+function getReturnAmount(row) {
+  return toSafeNumber(
+    row?.refundAmount ??
+      row?.returnAmount ??
+      row?.amount ??
+      row?.totalAmount ??
+      0,
+    0
+  );
+}
+
 export default function Reports() {
   const [activeTab, setActiveTab] = useState('reports');
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -131,6 +145,7 @@ export default function Reports() {
   const [printMode, setPrintMode] = useState('overview'); // 'overview' | 'modal'
 
   const [salesList, setSalesList] = useState([]);
+  const [cancelledSalesFromApi, setCancelledSalesFromApi] = useState(0);
   const [stockInList, setStockInList] = useState([]);
   const [stockOutList, setStockOutList] = useState([]);
   const [expensesList, setExpensesList] = useState([]);
@@ -184,10 +199,15 @@ export default function Reports() {
       const failed = [];
 
       if (salesRes.status === 'fulfilled') {
-        const validSales = extractArray(salesRes.value.data, ['sales']).filter(
+        const rawSales = extractArray(salesRes.value.data, ['sales']);
+        const validSales = rawSales.filter(
           (r) => normalizeStatus(r) !== 'cancelled'
         );
+        const cancelledTotal = rawSales
+          .filter((r) => normalizeStatus(r) === 'cancelled')
+          .reduce((s, r) => s + resolveSaleMetrics(r).required, 0);
         setSalesList(validSales);
+        setCancelledSalesFromApi(cancelledTotal);
       } else {
         failed.push('Sales');
       }
@@ -205,7 +225,11 @@ export default function Reports() {
       }
 
       if (expensesRes.status === 'fulfilled') {
-        setExpensesList(extractArray(expensesRes.value.data, ['expenses']));
+        setExpensesList(
+          extractArray(expensesRes.value.data, ['expenses']).filter(
+            (r) => normalizeStatus(r) !== 'cancelled'
+          )
+        );
       } else {
         failed.push('Expenses');
       }
@@ -328,10 +352,22 @@ export default function Reports() {
       0
     );
 
-    const effectiveRevenue =
+    const cancelledReturnsAmount = returnsList
+      .filter((r) => normalizeStatus(r) === 'cancelled')
+      .reduce((s, r) => s + getReturnAmount(r), 0);
+
+    const cancelledAmount = Math.max(
+      cancelledSalesFromApi,
+      cancelledReturnsAmount
+    );
+
+    const grossSales =
       salesList.length > 0
         ? salesTotals.required
         : toSafeNumber(liveProfitLoss.totalRevenue, 0);
+
+    // Net Sales = Gross Sales - Cancelled Amount (e.g. 16 - 4 = 12)
+    const netSales = Math.max(0, grossSales - cancelledAmount);
 
     const effectiveCogs =
       toSafeNumber(liveProfitLoss.totalCostOfGoods, 0) > 0
@@ -343,8 +379,10 @@ export default function Reports() {
         ? totalExpenses
         : toSafeNumber(liveProfitLoss.totalExpenses, 0);
 
-    const grossProfit = effectiveRevenue - effectiveCogs;
-    const netProfit = effectiveRevenue - effectiveExpenses;
+    const grossProfit = netSales - effectiveCogs;
+
+    // Net Profit = Net Sales - Total Expenses
+    const netProfit = netSales - effectiveExpenses;
 
     const totalDue = customersList.reduce(
       (s, r) => s + toSafeNumber(r.totalDue, 0),
@@ -379,12 +417,20 @@ export default function Reports() {
       sales: {
         id: 'sales',
         title: 'Sales Report',
-        description: 'View sales by date, customer, paid, and remaining.',
+        description:
+          'View gross sales, cancelled amount, net sales, paid, and remaining.',
         icon: ShoppingCart,
         iconBox: 'bg-[#2563eb] text-white shadow-sm',
-        summary: `${salesList.length} sales · Qty ${salesTotals.qty} · Req ${fmtMoney(
-          salesTotals.required
-        )} · Paid ${fmtMoney(salesTotals.paid)}`,
+        summary: `Gross ${fmtMoney(grossSales)} · Cancel -${fmtMoney(
+          cancelledAmount
+        )} · Net ${fmtMoney(netSales)}`,
+        stats: [
+          { label: 'Gross Sales', value: fmtMoney(grossSales) },
+          { label: 'Cancelled', value: `-${fmtMoney(cancelledAmount)}` },
+          { label: 'Net Sales', value: fmtMoney(netSales) },
+          { label: 'Paid', value: fmtMoney(salesTotals.paid) },
+          { label: 'Remaining', value: fmtMoney(salesTotals.remaining) },
+        ],
         headers: [
           'Date',
           'Invoice',
@@ -420,10 +466,7 @@ export default function Reports() {
         stats: [
           { label: 'Stock In Qty', value: totalInQty.toLocaleString() },
           { label: 'Stock Out Qty', value: totalOutQty.toLocaleString() },
-          {
-            label: 'Total Sales Qty',
-            value: salesTotals.qty.toLocaleString(),
-          },
+          { label: 'Total Sales Qty', value: salesTotals.qty.toLocaleString() },
           {
             label: 'Approved Returns',
             value: `-${approvedReturnsQty.toLocaleString()}`,
@@ -468,7 +511,7 @@ export default function Reports() {
         description: 'All business expenses.',
         icon: Wallet,
         iconBox: 'bg-[#f59e0b] text-white shadow-sm',
-        summary: `${expensesList.length} items · ${fmtMoney(totalExpenses)}`,
+        summary: `${expensesList.length} items · ${fmtMoney(effectiveExpenses)}`,
         headers: ['Date', 'Title', 'Category', 'Status', 'Amount'],
         rows: expensesList.map((r) => [
           formatDate(r),
@@ -481,24 +524,28 @@ export default function Reports() {
       profit: {
         id: 'profit',
         title: 'Profit & Loss Report',
-        description: 'Revenue, paid/remaining sales, expenses and net profit.',
+        description: 'Net sales, expenses, and net profit (Net Sales − Expenses).',
         icon: TrendingUp,
         iconBox: 'bg-[#7c3aed] text-white shadow-sm',
-        summary: `Net Profit: ${netProfit < 0 ? '-' : ''}${fmtMoney(
-          Math.abs(netProfit)
-        )}`,
+        summary: `Net Sales: ${fmtMoney(netSales)} · Expenses: ${fmtMoney(
+          effectiveExpenses
+        )} · Net Profit: ${fmtMoney(netProfit)}`,
+        stats: [
+          { label: 'Net Sales', value: fmtMoney(netSales) },
+          { label: 'Total Expenses', value: fmtMoney(effectiveExpenses) },
+          { label: 'Net Profit', value: fmtMoney(netProfit) },
+        ],
         headers: ['Metric', 'Value'],
         rows: [
-          ['Total Revenue (Sales Required)', fmtMoney(effectiveRevenue)],
+          ['Gross Sales (Before Cancelled)', fmtMoney(grossSales)],
+          ['Cancelled Deduction', `-${fmtMoney(cancelledAmount)}`],
+          ['Net Sales (Revenue)', fmtMoney(netSales)],
           ['Sales Amount Paid (Cash Collected)', fmtMoney(salesTotals.paid)],
           ['Sales Remaining Balance', fmtMoney(salesTotals.remaining)],
           ['Total Cost of Goods (Stock In)', fmtMoney(effectiveCogs)],
-          ['Gross Profit (Revenue - COGS)', fmtMoney(grossProfit)],
+          ['Gross Profit (Net Sales - COGS)', fmtMoney(grossProfit)],
           ['Total Expenses', fmtMoney(effectiveExpenses)],
-          [
-            'Net Profit (Revenue - Expenses)',
-            `${netProfit < 0 ? '-' : ''}${fmtMoney(Math.abs(netProfit))}`,
-          ],
+          ['Net Profit (Net Sales - Expenses)', fmtMoney(netProfit)],
           ...(profitLossList.length > 0
             ? [['Saved Periods Count', String(profitLossList.length)]]
             : []),
@@ -587,6 +634,7 @@ export default function Reports() {
     };
   }, [
     salesList,
+    cancelledSalesFromApi,
     stockInList,
     stockOutList,
     expensesList,
@@ -894,7 +942,13 @@ export default function Reports() {
             <div className="print-modal-body p-5 max-h-[28rem] overflow-auto">
               {Array.isArray(activeReport.stats) &&
                 activeReport.stats.length > 0 && (
-                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 mb-4">
+                  <div
+                    className={`grid grid-cols-2 ${
+                      activeReport.stats.length === 3
+                        ? 'sm:grid-cols-3'
+                        : 'sm:grid-cols-5'
+                    } gap-3 mb-4`}
+                  >
                     {activeReport.stats.map((st) => (
                       <div
                         key={st.label}
@@ -936,7 +990,7 @@ export default function Reports() {
                         {row.map((cell, cIdx) => (
                           <td
                             key={cIdx}
-                            className="py-2.5 px-3 text-gray-800 whitespace-nowrap"
+                            className="py-2.5 px-3 text-gray-700 whitespace-nowrap"
                           >
                             {cell}
                           </td>

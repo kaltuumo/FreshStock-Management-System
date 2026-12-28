@@ -168,7 +168,7 @@ export default function Customers() {
             <table className="w-full text-left border-collapse text-sm">
               <thead>
                 <tr className="border-b border-gray-200 text-gray-800 font-bold bg-[#fafcfb]">
-                  <th className="py-3.5 px-5 w-16">#</th>
+                  <th className="py-3.5 px-5">Invoice #</th>
                   <th className="py-3.5 px-5">Full Name</th>
                   <th className="py-3.5 px-5">Phone</th>
                   <th className="py-3.5 px-5">Email</th>
@@ -199,14 +199,21 @@ export default function Customers() {
                 ) : (
                   paginatedCustomers.map((customer, index) => {
                     const id = customer._id || customer.id;
+                    const invoiceNumber =
+                      customer.invoiceNumber ||
+                      customer.invoice ||
+                      customer.invoiceId ||
+                      '-';
 
                     return (
                       <tr
                         key={id || startIndex + index}
                         className="border-b border-gray-100 last:border-none hover:bg-gray-50/80 transition"
                       >
-                        <td className="py-4 px-5 text-gray-700 font-medium">
-                          {startIndex + index + 1}
+                        <td className="py-4 px-5">
+                          <span className="inline-flex px-2.5 py-0.5 rounded-lg text-xs font-bold bg-slate-100 text-slate-800 border border-slate-200">
+                            {invoiceNumber}
+                          </span>
                         </td>
                         <td className="py-4 px-5 font-bold text-gray-900">
                           {customer.fullname || customer.name || '-'}

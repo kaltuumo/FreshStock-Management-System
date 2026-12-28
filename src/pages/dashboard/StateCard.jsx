@@ -8,21 +8,34 @@ import {
   Wallet,
   TrendingUp,
 } from 'lucide-react';
+
 import { getStockIn } from '../../api/StockInApi';
 import stockOutApi from '../../api/stockOutApi';
 import { getSales } from '../../api/salesApi';
 import { returnsApi } from '../../api/returnsApi';
+import { stockAdjustmentsApi } from '../../api/stockAdjustmentsApi';
 
 const DEFAULT_STATS = {
   totalStockIn: 0,
+  baseStockIn: 0,
+  adjustmentIncreaseQty: 0,
+  adjustmentDecreaseQty: 0,
+  netAdjustmentQty: 0,
   totalStockInValue: 0,
   totalStockOut: 0,
   totalSalesQty: 0,
   totalReturnsQty: 0,
+  approvedReturnsQty: 0,
+  cancelledReturnsQty: 0,
   pendingReturnsQty: 0,
   currentStock: 0,
   totalSales: 0,
+  grossSales: 0,
+  approvedReturnsAmount: 0,
+  cancelledReturnsAmount: 0,
   todaysSales: 0,
+  todaysGrossSales: 0,
+  todaysCancelledReturnsAmount: 0,
   stockVsSales: 0,
 };
 
@@ -57,15 +70,17 @@ const extractList = (payload, keys = []) => {
   if (Array.isArray(payload.data)) return payload.data;
   if (Array.isArray(payload?.data?.data)) return payload.data.data;
   if (Array.isArray(payload.result)) return payload.result;
+  if (Array.isArray(payload?.data?.result)) return payload.data.result;
   if (Array.isArray(payload.sales)) return payload.sales;
   if (Array.isArray(payload.stockOuts)) return payload.stockOuts;
   if (Array.isArray(payload.returns)) return payload.returns;
+  if (Array.isArray(payload.adjustments)) return payload.adjustments;
+  if (Array.isArray(payload.stockAdjustments)) return payload.stockAdjustments;
   return [];
 };
 
 const getQuantity = (item) => {
   if (!item || typeof item !== 'object') return 0;
-
   const direct =
     item.quantity ??
     item.qty ??
@@ -75,12 +90,39 @@ const getQuantity = (item) => {
     item.soldQuantity ??
     item.unitsSold ??
     item.count;
+  return direct !== undefined && direct !== null && direct !== ''
+    ? toSafeNumber(direct, 0)
+    : 0;
+};
 
-  if (direct !== undefined && direct !== null && direct !== '') {
-    return toSafeNumber(direct, 0);
+const getAdjustmentSignedQty = (item) => {
+  if (!item || typeof item !== 'object') return 0;
+  const rawQty = toSafeNumber(
+    item.qty ?? item.quantity ?? item.adjustmentQty ?? item.amount ?? 0,
+    0
+  );
+  const typeText = String(item.type ?? item.adjustmentType ?? '')
+    .trim()
+    .toLowerCase();
+
+  if (
+    typeText.includes('dec') ||
+    typeText.includes('minus') ||
+    typeText.includes('sub') ||
+    typeText.includes('out') ||
+    typeText === '-'
+  ) {
+    return -Math.abs(rawQty);
   }
-
-  return 0;
+  if (
+    typeText.includes('inc') ||
+    typeText.includes('plus') ||
+    typeText.includes('add') ||
+    typeText === '+'
+  ) {
+    return Math.abs(rawQty);
+  }
+  return rawQty;
 };
 
 const getAmount = (item) => {
@@ -88,25 +130,34 @@ const getAmount = (item) => {
     item?.amount ??
     item?.totalAmount ??
     item?.totalCost ??
-    item?.amountPaid ??
-    item?.total;
-
+    item?.total ??
+    item?.grandTotal;
   if (direct !== undefined && direct !== null && direct !== '') {
     return toSafeNumber(direct, 0);
   }
-
   const qty = getQuantity(item);
   const unitPrice = toSafeNumber(item?.unitPrice ?? item?.price ?? 0, 0);
   return qty * unitPrice;
 };
 
+const getReturnAmount = (item) =>
+  toSafeNumber(
+    item?.refundAmount ?? item?.returnAmount ?? item?.amount ?? item?.totalAmount ?? 0,
+    0
+  );
+
 const getMogadishuDate = (dateInput) => {
   if (!dateInput) return '';
   const d = new Date(dateInput);
   if (Number.isNaN(d.getTime())) return '';
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Africa/Mogadishu',
-  }).format(d);
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Mogadishu' }).format(d);
+};
+
+const getRowDateStr = (row) => {
+  if (row?.date && /^\d{4}-\d{2}-\d{2}$/.test(String(row.date).trim())) {
+    return String(row.date).trim();
+  }
+  return getMogadishuDate(row?.createdAt || row?.updatedAt || row?.date);
 };
 
 const normalizeStatus = (row) =>
@@ -114,9 +165,28 @@ const normalizeStatus = (row) =>
     .trim()
     .toLowerCase();
 
+function MiniSparkline({ stroke = '#10b981', fill = 'rgba(16,185,129,0.12)' }) {
+  return (
+    <svg viewBox="0 0 120 32" className="w-full h-7 mt-2 overflow-visible" fill="none">
+      <path
+        d="M0 24 C 18 22, 26 12, 42 16 C 58 20, 68 8, 86 12 C 100 15, 110 7, 120 9 L 120 32 L 0 32 Z"
+        fill={fill}
+      />
+      <path
+        d="M0 24 C 18 22, 26 12, 42 16 C 58 20, 68 8, 86 12 C 100 15, 110 7, 120 9"
+        stroke={stroke}
+        strokeWidth="2"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
 export default function StateCard({
   stats: externalStats,
   salesHistory,
+  dateFilter,
+  onStatsChange,
   refreshKey = 0,
 }) {
   const [stats, setStats] = useState(DEFAULT_STATS);
@@ -125,12 +195,14 @@ export default function StateCard({
   const [internalRefresh, setInternalRefresh] = useState(0);
 
   useEffect(() => {
-    const handleStockInUpdated = () => {
-      setInternalRefresh((prev) => prev + 1);
-    };
-    window.addEventListener('stockin:updated', handleStockInUpdated);
+    const handleDataUpdated = () => setInternalRefresh((prev) => prev + 1);
+    window.addEventListener('stockin:updated', handleDataUpdated);
+    window.addEventListener('returns:updated', handleDataUpdated);
+    window.addEventListener('adjustments:updated', handleDataUpdated);
     return () => {
-      window.removeEventListener('stockin:updated', handleStockInUpdated);
+      window.removeEventListener('stockin:updated', handleDataUpdated);
+      window.removeEventListener('returns:updated', handleDataUpdated);
+      window.removeEventListener('adjustments:updated', handleDataUpdated);
     };
   }, []);
 
@@ -147,39 +219,50 @@ export default function StateCard({
         stockOutStatsResult,
         salesResult,
         returnsResult,
+        adjustmentsResult,
       ] = await Promise.allSettled([
         getStockIn('/all-stockin'),
         stockOutApi.getAll(),
         stockOutApi.getStatistics(),
         getSales(),
         returnsApi.getAllReturns(),
+        stockAdjustmentsApi.getAllAdjustments(),
       ]);
 
       if (cancelled) return;
 
-      let totalStockIn = 0;
+      let baseStockIn = 0;
       let totalStockInValue = 0;
       let hadError = false;
 
       if (stockInResult.status === 'fulfilled') {
         const stockInList = extractList(stockInResult.value, ['stockIns']);
-        totalStockIn = stockInList.reduce(
-          (sum, item) => sum + getQuantity(item),
-          0
-        );
-        totalStockInValue = stockInList.reduce(
-          (sum, item) => sum + getAmount(item),
-          0
-        );
+        baseStockIn = stockInList.reduce((sum, item) => sum + getQuantity(item), 0);
+        totalStockInValue = stockInList.reduce((sum, item) => sum + getAmount(item), 0);
       } else {
-        console.error('StockIn API Error:', stockInResult.reason);
         hadError = true;
       }
 
-      // 1) Stock Out (Qty)
+      // Stock Adjustments: increase (+) adds to Stock In, decrease (-) subtracts from Stock In
+      let adjustmentIncreaseQty = 0;
+      let adjustmentDecreaseQty = 0;
+      if (adjustmentsResult.status === 'fulfilled') {
+        const adjList = extractList(adjustmentsResult.value, [
+          'adjustments',
+          'stockAdjustments',
+        ]).filter((row) => normalizeStatus(row) !== 'cancelled');
+
+        adjList.forEach((row) => {
+          const signedQty = getAdjustmentSignedQty(row);
+          if (signedQty >= 0) adjustmentIncreaseQty += signedQty;
+          else adjustmentDecreaseQty += Math.abs(signedQty);
+        });
+      }
+
+      const netAdjustmentQty = adjustmentIncreaseQty - adjustmentDecreaseQty;
+
       let stockOutList = [];
       let hasStockOutApiData = false;
-
       if (stockOutListResult.status === 'fulfilled') {
         stockOutList = extractList(stockOutListResult.value, [
           'stockOuts',
@@ -188,7 +271,6 @@ export default function StateCard({
         ]).filter((row) => normalizeStatus(row) !== 'cancelled');
         hasStockOutApiData = stockOutList.length > 0;
       } else {
-        console.error('StockOut API Error:', stockOutListResult.reason);
         hadError = true;
       }
 
@@ -202,10 +284,13 @@ export default function StateCard({
         0
       );
 
-      const resolvedStockIn =
-        externalStats?.totalStockIn !== undefined && totalStockIn === 0
+      const resolvedBaseStockIn =
+        externalStats?.totalStockIn !== undefined && baseStockIn === 0
           ? toSafeNumber(externalStats.totalStockIn, 0)
-          : totalStockIn;
+          : baseStockIn;
+
+      // Total Stock In includes net Stock Adjustments (+ increase / - decrease)
+      const resolvedStockIn = resolvedBaseStockIn + netAdjustmentQty;
 
       const resolvedStockInValue =
         externalStats?.totalStockInValue !== undefined && totalStockInValue === 0
@@ -223,11 +308,9 @@ export default function StateCard({
           ? apiOutQty
           : toSafeNumber(externalStats?.totalStockOut, 0);
 
-      // 2) Sales (Qty + Total Sales + Today's Sales)
       let salesPayload = null;
       let salesList = [];
       let hasSalesApiData = false;
-
       if (salesResult.status === 'fulfilled') {
         salesPayload = salesResult.value;
         salesList = extractList(salesPayload, ['sales', 'items']).filter(
@@ -235,58 +318,93 @@ export default function StateCard({
         );
         hasSalesApiData = salesList.length > 0;
       } else {
-        console.error('Sales API Error:', salesResult.reason);
         hadError = true;
       }
 
       const historyList = Array.isArray(salesHistory)
         ? salesHistory.filter((row) => normalizeStatus(row) !== 'cancelled')
         : [];
-
       const effectiveSalesList = hasSalesApiData ? salesList : historyList;
 
       const computedSalesQty = effectiveSalesList.reduce(
         (sum, row) => sum + getQuantity(row),
         0
       );
-
-      const computedTotalSales = effectiveSalesList.reduce(
+      const computedGrossSales = effectiveSalesList.reduce(
         (sum, row) => sum + getAmount(row),
         0
       );
 
       const todayStr = getMogadishuDate(new Date());
-      const computedTodaysSales = effectiveSalesList.reduce((sum, row) => {
-        const rowDate =
-          row?.date && /^\d{4}-\d{2}-\d{2}$/.test(String(row.date).trim())
-            ? String(row.date).trim()
-            : getMogadishuDate(row?.createdAt || row?.date);
+      const computedTodaysGrossSales = effectiveSalesList.reduce((sum, row) => {
+        const rowDate = getRowDateStr(row);
         return rowDate === todayStr ? sum + getAmount(row) : sum;
       }, 0);
 
-      const apiSalesStats = salesPayload?.stats || {};
+      const apiSalesStats = salesPayload?.stats ?? salesPayload?.data?.stats ?? {};
       const resolvedSalesQty = hasSalesApiData
         ? computedSalesQty
         : historyList.length > 0
           ? computedSalesQty
-          : toSafeNumber(
-              apiSalesStats.totalQuantity ?? externalStats?.totalSalesQty,
-              0
-            );
+          : toSafeNumber(apiSalesStats.totalQuantity ?? externalStats?.totalSalesQty, 0);
 
-      const resolvedTotalSales = hasSalesApiData
-        ? computedTotalSales
+      const grossSales = hasSalesApiData
+        ? computedGrossSales
         : historyList.length > 0
-          ? computedTotalSales
-          : toSafeNumber(
-              apiSalesStats.totalSales ?? externalStats?.totalSales,
-              0
-            );
+          ? computedGrossSales
+          : toSafeNumber(apiSalesStats.totalSales ?? externalStats?.totalSales, 0);
 
-      const resolvedTodaysSales = hasSalesApiData
-        ? computedTodaysSales
-        : historyList.length > 0
-          ? computedTodaysSales
+      let approvedReturnsQty = 0;
+      let cancelledReturnsQty = 0;
+      let pendingReturnsQty = 0;
+      let approvedReturnsAmount = 0;
+      let cancelledReturnsAmount = 0;
+      let todaysCancelledReturnsAmount = 0;
+
+      if (returnsResult.status === 'fulfilled') {
+        const returnsList = extractList(returnsResult.value, ['returns']);
+        const customerReturns = returnsList.filter(
+          (row) => String(row?.type || '').trim().toLowerCase() === 'customer'
+        );
+        const approvedCustomerReturns = customerReturns.filter(
+          (row) => normalizeStatus(row) === 'approved'
+        );
+        const cancelledCustomerReturns = customerReturns.filter(
+          (row) => normalizeStatus(row) === 'cancelled'
+        );
+
+        approvedReturnsQty = approvedCustomerReturns.reduce(
+          (sum, row) => sum + getQuantity(row),
+          0
+        );
+        cancelledReturnsQty = cancelledCustomerReturns.reduce(
+          (sum, row) => sum + getQuantity(row),
+          0
+        );
+        approvedReturnsAmount = approvedCustomerReturns.reduce(
+          (sum, row) => sum + getReturnAmount(row),
+          0
+        );
+        cancelledReturnsAmount = cancelledCustomerReturns.reduce(
+          (sum, row) => sum + getReturnAmount(row),
+          0
+        );
+        todaysCancelledReturnsAmount = cancelledCustomerReturns.reduce((sum, row) => {
+          const rowDate = getRowDateStr(row);
+          return rowDate === todayStr ? sum + getReturnAmount(row) : sum;
+        }, 0);
+        pendingReturnsQty = returnsList
+          .filter((row) => normalizeStatus(row) === 'pending')
+          .reduce((sum, row) => sum + getQuantity(row), 0);
+      } else {
+        hadError = true;
+      }
+
+      const netSales = Math.max(0, grossSales - cancelledReturnsAmount);
+
+      const fallbackTodaysGross =
+        hasSalesApiData || historyList.length > 0
+          ? computedTodaysGrossSales
           : toSafeNumber(
               apiSalesStats.todaySales ??
                 apiSalesStats.todaysSales ??
@@ -294,48 +412,48 @@ export default function StateCard({
               0
             );
 
-      // 3) Returns: Kaliya Approved ayaa laga jarayaa Current Stock
-      let totalApprovedReturnsQty = 0;
-      let pendingReturnsQty = 0;
-
-      if (returnsResult.status === 'fulfilled') {
-        const returnsList = extractList(returnsResult.value, ['returns']);
-
-        totalApprovedReturnsQty = returnsList
-          .filter((row) => normalizeStatus(row) === 'approved')
-          .reduce((sum, row) => sum + getQuantity(row), 0);
-
-        pendingReturnsQty = returnsList
-          .filter((row) => normalizeStatus(row) === 'pending')
-          .reduce((sum, row) => sum + getQuantity(row), 0);
-      } else {
-        console.error('Returns API Error:', returnsResult.reason);
-      }
-
-      // Current Stock = Stock In - Stock Out - Sales Qty - Approved Returns Qty
-      const currentStock = Math.max(
+      const resolvedTodaysSales = Math.max(
         0,
-        resolvedStockIn -
-          resolvedStockOutQty -
-          resolvedSalesQty -
-          totalApprovedReturnsQty
+        fallbackTodaysGross - todaysCancelledReturnsAmount
       );
 
-      // Stock In Value - Total Sales
-      const stockVsSales = resolvedStockInValue - resolvedTotalSales;
+      // Current Stock reflects Stock In (already adjusted by +increase / -decrease)
+      const rawCurrentStock =
+        resolvedStockIn -
+        resolvedStockOutQty -
+        resolvedSalesQty -
+        approvedReturnsQty;
+      const stockVsSales = resolvedStockInValue - netSales;
 
-      setStats({
+      const finalStats = {
         totalStockIn: resolvedStockIn,
+        baseStockIn: resolvedBaseStockIn,
+        adjustmentIncreaseQty,
+        adjustmentDecreaseQty,
+        netAdjustmentQty,
         totalStockInValue: resolvedStockInValue,
         totalStockOut: resolvedStockOutQty,
         totalSalesQty: resolvedSalesQty,
-        totalReturnsQty: totalApprovedReturnsQty,
+        totalReturnsQty: approvedReturnsQty,
+        approvedReturnsQty,
+        cancelledReturnsQty,
         pendingReturnsQty,
-        currentStock,
-        totalSales: resolvedTotalSales,
+        currentStock: rawCurrentStock,
+        totalSales: netSales,
+        grossSales,
+        approvedReturnsAmount,
+        cancelledReturnsAmount,
         todaysSales: resolvedTodaysSales,
+        todaysGrossSales: fallbackTodaysGross,
+        todaysCancelledReturnsAmount,
         stockVsSales,
-      });
+      };
+
+      setStats(finalStats);
+
+      if (typeof onStatsChange === 'function') {
+        onStatsChange(finalStats);
+      }
 
       if (hadError) {
         setErrorMsg('Qaar ka mid ah xogta stats-ka lama soo rari karin.');
@@ -347,66 +465,121 @@ export default function StateCard({
     return () => {
       cancelled = true;
     };
-  }, [externalStats, salesHistory, refreshKey, internalRefresh]);
+  }, [externalStats, salesHistory, dateFilter, refreshKey, internalRefresh, onStatsChange]);
 
-  const isNegativeDiff = stats.stockVsSales < 0;
+  const adjBadge =
+    stats.netAdjustmentQty > 0
+      ? `+${formatNumber(stats.netAdjustmentQty)} adj`
+      : stats.netAdjustmentQty < 0
+        ? `${formatNumber(stats.netAdjustmentQty)} adj`
+        : '+8%';
 
   const cards = [
     {
       label: 'Total Stock In',
       value: loading ? '...' : formatNumber(stats.totalStockIn),
+      badge: adjBadge,
+      badgeColor:
+        stats.netAdjustmentQty < 0 ? 'text-rose-600' : 'text-emerald-600',
+      sub:
+        stats.netAdjustmentQty !== 0
+          ? `Base ${formatNumber(stats.baseStockIn)} ${
+              stats.netAdjustmentQty >= 0 ? '+' : ''
+            }${formatNumber(stats.netAdjustmentQty)} adj`
+          : null,
       icon: PackagePlus,
-      bg: 'bg-emerald-600',
+      iconBg: 'bg-emerald-50 text-emerald-600 border-emerald-200',
+      stroke: '#10b981',
+      fill: 'rgba(16,185,129,0.12)',
     },
     {
       label: 'Stock In Value',
       value: loading ? '...' : formatCurrency(stats.totalStockInValue),
+      badge: '+8%',
+      badgeColor: 'text-emerald-600',
       icon: Wallet,
-      bg: 'bg-lime-600',
+      iconBg: 'bg-green-50 text-green-600 border-green-200',
+      stroke: '#16a34a',
+      fill: 'rgba(22,163,74,0.12)',
     },
     {
       label: 'Total Stock Out',
       value: loading ? '...' : formatNumber(stats.totalStockOut),
+      badge: '+0%',
+      badgeColor: 'text-slate-400',
       icon: PackageMinus,
-      bg: 'bg-rose-600',
+      iconBg: 'bg-rose-50 text-rose-600 border-rose-200',
+      stroke: '#f43f5e',
+      fill: 'rgba(244,63,94,0.12)',
     },
     {
       label: 'Total Sales Qty',
       value: loading ? '...' : formatNumber(stats.totalSalesQty),
+      badge: '+14%',
+      badgeColor: 'text-blue-600',
       icon: ShoppingCart,
-      bg: 'bg-blue-600',
+      iconBg: 'bg-blue-50 text-blue-600 border-blue-200',
+      stroke: '#3b82f6',
+      fill: 'rgba(59,130,246,0.12)',
     },
     {
       label: 'Current Stock',
       value: loading ? '...' : formatNumber(stats.currentStock),
       sub:
-        stats.totalReturnsQty > 0
-          ? `-${formatNumber(stats.totalReturnsQty)} approved returns`
-          : stats.pendingReturnsQty > 0
-            ? `${formatNumber(stats.pendingReturnsQty)} pending (not deducted)`
-            : null,
+        stats.netAdjustmentQty !== 0 || stats.approvedReturnsQty > 0
+          ? `${
+              stats.netAdjustmentQty !== 0
+                ? `${stats.netAdjustmentQty >= 0 ? '+' : ''}${formatNumber(
+                    stats.netAdjustmentQty
+                  )} adj`
+                : ''
+            }${
+              stats.netAdjustmentQty !== 0 && stats.approvedReturnsQty > 0
+                ? ' · '
+                : ''
+            }${
+              stats.approvedReturnsQty > 0
+                ? `-${formatNumber(stats.approvedReturnsQty)} approved returns`
+                : ''
+            }`
+          : null,
       icon: Box,
-      bg: 'bg-purple-600',
+      iconBg: 'bg-purple-50 text-purple-600 border-purple-200',
+      stroke: '#8b5cf6',
+      fill: 'rgba(139,92,246,0.12)',
     },
     {
-      label: 'Total Sales',
+      label: 'Total Sales (Net)',
       value: loading ? '...' : formatCurrency(stats.totalSales),
+      sub:
+        stats.cancelledReturnsAmount > 0
+          ? `${formatCurrency(stats.grossSales)} - ${formatCurrency(stats.cancelledReturnsAmount)} cancelled`
+          : null,
       icon: BadgeDollarSign,
-      bg: 'bg-amber-600',
+      iconBg: 'bg-amber-50 text-amber-600 border-amber-200',
+      stroke: '#f59e0b',
+      fill: 'rgba(245,158,11,0.12)',
     },
     {
-      label: "Today's Sales",
+      label: "Today's Sales (Net)",
       value: loading ? '...' : formatCurrency(stats.todaysSales),
+      sub:
+        stats.todaysCancelledReturnsAmount > 0
+          ? `${formatCurrency(stats.todaysGrossSales)} - ${formatCurrency(stats.todaysCancelledReturnsAmount)} cancelled`
+          : null,
       icon: BadgeDollarSign,
-      bg: 'bg-teal-600',
+      iconBg: 'bg-teal-50 text-teal-600 border-teal-200',
+      stroke: '#14b8a6',
+      fill: 'rgba(20,184,166,0.12)',
     },
     {
-      label: 'Stock In - Sales',
+      label: 'Stock In - Net Sales',
       value: loading ? '...' : formatCurrency(stats.stockVsSales),
-      sub: 'Stock In Value - Total Sales',
-      subClass: isNegativeDiff ? 'text-rose-600' : 'text-emerald-600',
+      sub: 'Stock In Value - Net Sales',
       icon: TrendingUp,
-      bg: isNegativeDiff ? 'bg-rose-600' : 'bg-indigo-600',
+      iconBg: 'bg-indigo-50 text-indigo-600 border-indigo-200',
+      stroke: '#6366f1',
+      fill: 'rgba(99,102,241,0.12)',
     },
   ];
 
@@ -424,30 +597,36 @@ export default function StateCard({
           return (
             <div
               key={card.label}
-              className="bg-white rounded-2xl border border-slate-100 p-5 flex items-center gap-4 shadow-sm"
+              className="bg-white rounded-2xl border border-gray-100 p-4 shadow-sm hover:shadow transition"
             >
-              <div
-                className={`w-12 h-12 rounded-xl ${card.bg} text-white flex items-center justify-center shrink-0`}
-              >
-                <Icon className="w-6 h-6" />
-              </div>
-              <div>
-                <p className="text-xs font-semibold text-slate-500">
-                  {card.label}
-                </p>
-                <p className="text-2xl font-extrabold text-slate-900">
-                  {card.value}
-                </p>
-                {card.sub && (
-                  <p
-                    className={`text-[11px] font-semibold mt-0.5 ${
-                      card.subClass || 'text-rose-600'
-                    }`}
-                  >
-                    {card.sub}
+              <div className="flex items-start gap-3">
+                <div
+                  className={`w-11 h-11 rounded-xl border ${card.iconBg} flex items-center justify-center shrink-0`}
+                >
+                  <Icon className="w-5 h-5" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-semibold text-gray-500 truncate">
+                    {card.label}
                   </p>
-                )}
+                  <div className="flex items-baseline gap-2 mt-0.5">
+                    <p className="text-xl font-extrabold text-gray-900">
+                      {card.value}
+                    </p>
+                    {card.badge && (
+                      <span className={`text-[11px] font-bold ${card.badgeColor}`}>
+                        {card.badge}
+                      </span>
+                    )}
+                  </div>
+                  {card.sub && (
+                    <p className="text-[11px] font-medium text-gray-500 mt-0.5 truncate">
+                      {card.sub}
+                    </p>
+                  )}
+                </div>
               </div>
+              <MiniSparkline stroke={card.stroke} fill={card.fill} />
             </div>
           );
         })}

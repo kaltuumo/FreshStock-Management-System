@@ -1,7 +1,16 @@
 import React, { useEffect, useState } from 'react';
-import { Clock, Plus, ShoppingCart, Wallet, ArrowRight } from 'lucide-react';
+import {
+  Clock,
+  ShoppingCart,
+  PackageX,
+  Package,
+  Wallet,
+  ArrowRight,
+} from 'lucide-react';
 import { getStockIn } from '../../api/StockInApi';
 import { getAllExpenses } from '../../api/expensesApi';
+import { getSales } from '../../api/salesApi';
+import { returnsApi } from '../../api/returnsApi';
 
 const toSafeNumber = (val, fallback = 0) => {
   if (typeof val === 'number') return Number.isFinite(val) ? val : fallback;
@@ -13,21 +22,31 @@ const toSafeNumber = (val, fallback = 0) => {
   return fallback;
 };
 
-const formatCurrency = (val) => {
+const formatSignedCurrency = (val, signOverride = null) => {
   const num = toSafeNumber(val, 0);
-  const hasDecimals = Math.abs(num % 1) > 0;
-  return `$${num.toLocaleString(undefined, {
-    minimumFractionDigits: hasDecimals ? 2 : 0,
+  const abs = Math.abs(num).toLocaleString(undefined, {
+    minimumFractionDigits: 2,
     maximumFractionDigits: 2,
-  })}`;
+  });
+
+  if (signOverride === '+' || signOverride === '-') {
+    return `${signOverride}$${abs}`;
+  }
+  if (num < 0) return `-$${abs}`;
+  return `+$${abs}`;
 };
 
-const extractList = (payload) => {
+const extractList = (payload, keys = []) => {
   if (Array.isArray(payload)) return payload;
-  if (Array.isArray(payload?.data)) return payload.data;
-  if (Array.isArray(payload?.result)) return payload.result;
-  if (Array.isArray(payload?.expenses)) return payload.expenses;
-  if (Array.isArray(payload?.stockIns)) return payload.stockIns;
+  if (!payload || typeof payload !== 'object') return [];
+  for (const key of keys) {
+    if (Array.isArray(payload[key])) return payload[key];
+    if (Array.isArray(payload?.data?.[key])) return payload.data[key];
+  }
+  if (Array.isArray(payload.data)) return payload.data;
+  if (Array.isArray(payload?.data?.data)) return payload.data.data;
+  if (Array.isArray(payload.result)) return payload.result;
+  if (Array.isArray(payload?.data?.result)) return payload.data.result;
   return [];
 };
 
@@ -62,7 +81,7 @@ const formatActivityTime = (raw) => {
 
   const timePart = new Intl.DateTimeFormat('en-US', {
     timeZone: 'Africa/Mogadishu',
-    hour: 'numeric',
+    hour: '2-digit',
     minute: '2-digit',
     hour12: true,
   }).format(d);
@@ -72,27 +91,43 @@ const formatActivityTime = (raw) => {
 
 const getQuantity = (item) =>
   toSafeNumber(
-    item?.qty ?? item?.quantity ?? item?.totalQty ?? item?.count ?? 0,
+    item?.qty ??
+      item?.quantity ??
+      item?.totalQty ??
+      item?.totalQuantity ??
+      item?.count ??
+      0,
     0
   );
+
+const getAmount = (item) => {
+  const direct =
+    item?.amount ??
+    item?.totalAmount ??
+    item?.totalCost ??
+    item?.total ??
+    item?.refundAmount ??
+    item?.returnAmount ??
+    item?.price;
+  if (direct !== undefined && direct !== null && direct !== '') {
+    return toSafeNumber(direct, 0);
+  }
+  const qty = getQuantity(item);
+  const unitPrice = toSafeNumber(item?.unitPrice ?? 0, 0);
+  return qty * unitPrice;
+};
 
 const getProductName = (item) =>
   item?.productName ||
   item?.product?.name ||
   item?.itemName ||
   item?.name ||
-  'Items';
+  'Avocado';
 
-const getExpenseAmount = (item) =>
-  toSafeNumber(
-    item?.amount ??
-      item?.total ??
-      item?.totalAmount ??
-      item?.cost ??
-      item?.price ??
-      0,
-    0
-  );
+const normalizeStatus = (row) =>
+  String(row?.status ?? row?.returnStatus ?? row?.approvalStatus ?? '')
+    .trim()
+    .toLowerCase();
 
 export default function RecentActivities({ items, limit = 5, onViewAll }) {
   const [activities, setActivities] = useState(Array.isArray(items) ? items : []);
@@ -114,33 +149,84 @@ export default function RecentActivities({ items, limit = 5, onViewAll }) {
       setErrorMsg('');
 
       try {
-        const [stockInSettled, expensesSettled] = await Promise.allSettled([
-          getStockIn(),
+        const [
+          salesSettled,
+          returnsSettled,
+          stockInSettled,
+          expensesSettled,
+        ] = await Promise.allSettled([
+          getSales(),
+          returnsApi.getAllReturns(),
+          getStockIn('/all-stockin'),
           getAllExpenses(),
         ]);
 
         if (cancelled) return;
 
+        const salesList =
+          salesSettled.status === 'fulfilled'
+            ? extractList(salesSettled.value, ['sales', 'items'])
+            : [];
+        const returnsList =
+          returnsSettled.status === 'fulfilled'
+            ? extractList(returnsSettled.value, ['returns', 'items'])
+            : [];
         const stockInList =
           stockInSettled.status === 'fulfilled'
-            ? extractList(stockInSettled.value)
+            ? extractList(stockInSettled.value, ['stockIns', 'items'])
             : [];
         const expensesList =
           expensesSettled.status === 'fulfilled'
-            ? extractList(expensesSettled.value)
+            ? extractList(expensesSettled.value, ['expenses', 'items'])
             : [];
+
+        const saleActivities = salesList.map((item, idx) => {
+          const qty = getQuantity(item);
+          const name = getProductName(item);
+          const amount = getAmount(item);
+          const rawDate = getRawDate(item);
+          return {
+            id: item?._id || item?.id || `sale-${idx}`,
+            title: `New sale - ${qty} units of ${name}`,
+            time: formatActivityTime(rawDate),
+            timestamp: parseTimestamp(rawDate),
+            amountText: formatSignedCurrency(amount, '+'),
+            icon: ShoppingCart,
+            iconBox: 'bg-[#16a34a]',
+          };
+        });
+
+        const returnActivities = returnsList.map((item, idx) => {
+          const qty = getQuantity(item);
+          const amount = getAmount(item);
+          const rawStatus = normalizeStatus(item);
+          const statusLabel = rawStatus
+            ? ` (${rawStatus.charAt(0).toUpperCase() + rawStatus.slice(1)})`
+            : '';
+          const rawDate = getRawDate(item);
+          return {
+            id: item?._id || item?.id || `ret-${idx}`,
+            title: `Return${statusLabel} - ${qty} units`,
+            time: formatActivityTime(rawDate),
+            timestamp: parseTimestamp(rawDate),
+            amountText: formatSignedCurrency(amount, '-'),
+            icon: PackageX,
+            iconBox: 'bg-[#f59e0b]',
+          };
+        });
 
         const stockInActivities = stockInList.map((item, idx) => {
           const qty = getQuantity(item);
-          const name = getProductName(item);
+          const amount = getAmount(item);
           const rawDate = getRawDate(item);
           return {
             id: item?._id || item?.id || `in-${idx}`,
-            title: `New Stock In: ${qty} ${name}`,
+            title: `Stock In - ${qty} units`,
             time: formatActivityTime(rawDate),
             timestamp: parseTimestamp(rawDate),
-            icon: Plus,
-            bg: 'bg-[#16a34a]',
+            amountText: formatSignedCurrency(amount, '+'),
+            icon: Package,
+            iconBox: 'bg-[#3b82f6]',
           };
         });
 
@@ -151,28 +237,37 @@ export default function RecentActivities({ items, limit = 5, onViewAll }) {
             item?.description ||
             item?.name ||
             'Expense';
-          const amount = getExpenseAmount(item);
+          const amount = getAmount(item);
           const rawDate = getRawDate(item);
           return {
             id: item?._id || item?.id || `exp-${idx}`,
-            title: `Expense: ${title} - ${formatCurrency(amount)}`,
+            title: `Expense - ${title}`,
             time: formatActivityTime(rawDate),
             timestamp: parseTimestamp(rawDate),
+            amountText: formatSignedCurrency(amount, '-'),
             icon: Wallet,
-            bg: 'bg-[#f59e0b]',
+            iconBox: 'bg-[#f59e0b]',
           };
         });
 
-        const merged = [...stockInActivities, ...expenseActivities]
+        const merged = [
+          ...saleActivities,
+          ...returnActivities,
+          ...stockInActivities,
+          ...expenseActivities,
+        ]
           .sort((a, b) => b.timestamp - a.timestamp)
           .slice(0, limit);
 
         setActivities(merged);
 
-        if (
+        const allFailed =
+          salesSettled.status === 'rejected' &&
+          returnsSettled.status === 'rejected' &&
           stockInSettled.status === 'rejected' &&
-          expensesSettled.status === 'rejected'
-        ) {
+          expensesSettled.status === 'rejected';
+
+        if (allFailed) {
           setErrorMsg('Recent activities lama soo rari karin.');
         }
       } catch (err) {
@@ -195,49 +290,63 @@ export default function RecentActivities({ items, limit = 5, onViewAll }) {
   }, [items, limit]);
 
   return (
-    <div className="bg-white rounded-2xl p-5 shadow-sm border border-gray-100 h-full">
-      <div className="flex items-center justify-between mb-4">
-        <div className="flex items-center gap-2">
-          <Clock className="w-5 h-5 text-[#16a34a]" />
-          <h3 className="font-bold text-gray-900 text-base">Recent Activities</h3>
+    <div className="w-full max-w-md bg-white rounded-2xl p-3.5 shadow-sm border border-gray-200 flex flex-col">
+      {/* Header */}
+      <div className="flex items-center justify-between gap-2 mb-2.5">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <Clock className="w-3.5 h-3.5 text-black shrink-0" />
+          <h3 className="font-bold text-black text-xs tracking-tight truncate">
+            Recent Activities
+          </h3>
         </div>
+
         <button
           type="button"
           onClick={onViewAll}
-          className="text-xs font-semibold text-[#16a34a] hover:underline flex items-center gap-1 cursor-pointer"
+          className="text-[10px] font-semibold text-black hover:underline flex items-center gap-0.5 shrink-0 cursor-pointer"
         >
           <span>View All</span>
-          <ArrowRight className="w-3.5 h-3.5" />
+          <ArrowRight className="w-3 h-3" />
         </button>
       </div>
 
+      {/* Body */}
       {loading ? (
-        <p className="text-xs text-gray-500 py-4">Loading...</p>
+        <p className="text-[11px] text-black py-3 text-center">Loading...</p>
       ) : errorMsg ? (
-        <p className="text-xs font-medium text-amber-700 py-2">{errorMsg}</p>
+        <p className="text-[11px] text-black py-2 text-center">{errorMsg}</p>
       ) : activities.length === 0 ? (
-        <p className="text-xs text-gray-500 py-4">Ma jiraan dhaqdhaqaaqyo cusub.</p>
+        <p className="text-[11px] text-black py-3 text-center">
+          Ma jiraan dhaqdhaqaaqyo cusub.
+        </p>
       ) : (
-        <div className="space-y-4">
+        <div className="space-y-2">
           {activities.map((item, idx) => {
             const Icon = item.icon || ShoppingCart;
             return (
               <div
                 key={item.id || idx}
-                className="flex items-center justify-between gap-3"
+                className="flex items-center justify-between gap-2 py-1 border-b border-gray-100 last:border-b-0"
               >
-                <div className="flex items-center gap-3 min-w-0">
+                <div className="flex items-center gap-2 min-w-0 flex-1">
                   <div
-                    className={`w-8 h-8 rounded-full ${item.bg || 'bg-[#16a34a]'} text-white flex items-center justify-center shrink-0`}
+                    className={`w-7 h-7 rounded-lg ${item.iconBox || 'bg-[#16a34a]'} text-white flex items-center justify-center shrink-0`}
                   >
-                    <Icon className="w-4 h-4" />
+                    <Icon className="w-3.5 h-3.5" />
                   </div>
-                  <p className="text-xs sm:text-[13px] font-semibold text-gray-800 truncate">
-                    {item.title}
-                  </p>
+
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-semibold text-black leading-tight truncate">
+                      {item.title}
+                    </p>
+                    <p className="text-[10px] text-black/80 leading-tight truncate">
+                      {item.time}
+                    </p>
+                  </div>
                 </div>
-                <span className="text-[11px] text-gray-500 whitespace-nowrap">
-                  {item.time}
+
+                <span className="text-[11px] font-bold text-black tabular-nums whitespace-nowrap shrink-0">
+                  {item.amountText}
                 </span>
               </div>
             );
