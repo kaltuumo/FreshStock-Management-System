@@ -387,9 +387,10 @@ export default function StateCard({
         const approvedCustomerReturns = customerReturns.filter(
           (row) => normalizeStatus(row) === 'approved'
         );
-        const cancelledCustomerReturns = customerReturns.filter(
-          (row) => normalizeStatus(row) === 'cancelled'
-        );
+        const cancelledCustomerReturns = customerReturns.filter((row) => {
+          const st = normalizeStatus(row);
+          return st === 'cancelled' || st === 'canceled';
+        });
 
         approvedReturnsQty = approvedCustomerReturns.reduce(
           (sum, row) => sum + getQuantity(row),
@@ -418,8 +419,8 @@ export default function StateCard({
         hadError = true;
       }
 
-      // ✅ Total Sales Qty: laga jaray approvedReturnsQty
-      const netSalesQty = Math.max(0, resolvedSalesQty - approvedReturnsQty);
+      // ✅ Cancelled Returns -> laga jarayaa Total Sales Qty
+      const netSalesQty = Math.max(0, resolvedSalesQty - cancelledReturnsQty);
 
       const netSales = Math.max(0, grossSales - cancelledReturnsAmount);
 
@@ -438,11 +439,13 @@ export default function StateCard({
         fallbackTodaysGross - todaysCancelledReturnsAmount
       );
 
-      // ✅ Current Stock: lagama jarin approvedReturnsQty
+      // ✅ Approved Returns -> laga jarayaa Current Stock
       const rawCurrentStock =
         resolvedStockIn -
         resolvedStockOutQty -
-        resolvedSalesQty;
+        resolvedSalesQty -
+        approvedReturnsQty;
+
       const stockVsSales = resolvedStockInValue - netSales;
 
       const finalStats = {
@@ -540,8 +543,8 @@ export default function StateCard({
       badge: '+14%',
       badgeColor: 'text-blue-600',
       sub:
-        stats.approvedReturnsQty > 0
-          ? `-${formatNumber(stats.approvedReturnsQty)} approved returns`
+        stats.cancelledReturnsQty > 0
+          ? `-${formatNumber(stats.cancelledReturnsQty)} cancelled returns`
           : null,
       icon: ShoppingCart,
       iconBg: 'bg-blue-50 text-blue-600 border-blue-200',
@@ -551,12 +554,19 @@ export default function StateCard({
     {
       label: 'Current Stock',
       value: loading ? '...' : formatNumber(stats.currentStock),
-      sub:
-        stats.netAdjustmentQty !== 0
-          ? `${stats.netAdjustmentQty >= 0 ? '+' : ''}${formatNumber(
-              stats.netAdjustmentQty
-            )} adj`
+      badge:
+        stats.approvedReturnsQty > 0
+          ? `-${formatNumber(stats.approvedReturnsQty)} ret`
           : null,
+      badgeColor: 'text-rose-600',
+      sub:
+        stats.approvedReturnsQty > 0
+          ? `-${formatNumber(stats.approvedReturnsQty)} approved returns`
+          : stats.netAdjustmentQty !== 0
+            ? `${stats.netAdjustmentQty >= 0 ? '+' : ''}${formatNumber(
+                stats.netAdjustmentQty
+              )} adj`
+            : null,
       icon: Box,
       iconBg: 'bg-purple-50 text-purple-600 border-purple-200',
       stroke: '#8b5cf6',
