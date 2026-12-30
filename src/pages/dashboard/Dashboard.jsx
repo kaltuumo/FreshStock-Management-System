@@ -5,6 +5,7 @@ import StateCard from './StateCard';
 import RecentActivities from './RecentActivities';
 import ProfitSummary from './ProfitSummary';
 import FinancialCards from './FinancialCards';
+import SalesSummaryCards from '../Sales/SalesSummaryCards';
 import { Calendar, ChevronDown, X } from 'lucide-react';
 
 const MONTHS = [
@@ -22,9 +23,34 @@ const MONTHS = [
   'Dec',
 ];
 
+function getTodayMogadishu() {
+  const formatter = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Africa/Mogadishu',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
+  return formatter.format(new Date()); // YYYY-MM-DD
+}
+
+function getMonthStart(isoDate) {
+  const [year, month] = String(isoDate).split('-');
+  return `${year}-${month}-01`;
+}
+
+function getDaysAgo(isoDate, days) {
+  const [y, m, d] = String(isoDate).split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  dt.setUTCDate(dt.getUTCDate() - days);
+  const yy = dt.getUTCFullYear();
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getUTCDate()).padStart(2, '0');
+  return `${yy}-${mm}-${dd}`;
+}
+
 function formatDisplayDate(isoDate) {
   const parts = String(isoDate || '').split('-');
-  if (parts.length !== 3) return '1-Dec-2026';
+  if (parts.length !== 3) return isoDate || '';
   const [year, monthStr, dayStr] = parts;
   const monthIdx = Math.min(11, Math.max(0, Number(monthStr) - 1));
   const dayNum = Number(dayStr) || 1;
@@ -42,9 +68,12 @@ export default function Dashboard() {
     currentStock: 0,
   });
 
-  // Date range: 1-Dec-2026 -> 26-Dec-2026
-  const [startDate, setStartDate] = useState('2026-12-01');
-  const [endDate, setEndDate] = useState('2026-12-26');
+  // Dynamic default range: bilowga bisha -> maanta (Africa/Mogadishu)
+  const todayIso = useMemo(() => getTodayMogadishu(), []);
+  const currentYear = todayIso.slice(0, 4);
+
+  const [startDate, setStartDate] = useState(() => getMonthStart(todayIso));
+  const [endDate, setEndDate] = useState(todayIso);
   const [datePickerOpen, setDatePickerOpen] = useState(false);
 
   const rangeLabel = useMemo(
@@ -53,18 +82,18 @@ export default function Dashboard() {
   );
 
   const filterPayload = useMemo(() => {
-    const [year, month, day] = String(endDate || '2026-12-26')
+    const [year, month, day] = String(endDate || todayIso)
       .split('-')
       .map(Number);
     return {
       startDate,
       endDate,
       date: endDate,
-      year: year || 2026,
+      year: year || Number(currentYear),
       month: month || 12,
-      day: day || 26,
+      day: day || 1,
     };
-  }, [startDate, endDate]);
+  }, [startDate, endDate, todayIso, currentYear]);
 
   return (
     <div className="min-h-screen flex bg-[#f4f7f5] relative">
@@ -91,7 +120,7 @@ export default function Dashboard() {
             </p>
           </div>
 
-          {/* Full-Year Date Range Picker */}
+          {/* Date Range Picker */}
           <div className="relative self-start sm:self-auto">
             <button
               type="button"
@@ -167,22 +196,32 @@ export default function Dashboard() {
                   <button
                     type="button"
                     onClick={() => {
-                      setStartDate('2026-12-01');
-                      setEndDate('2026-12-26');
+                      setStartDate(getMonthStart(todayIso));
+                      setEndDate(todayIso);
                     }}
                     className="text-[11px] font-semibold bg-emerald-50 hover:bg-emerald-100 text-[#0c5c32] py-1.5 rounded-lg cursor-pointer"
                   >
-                    1-Dec → 26-Dec-2026
+                    This Month
                   </button>
                   <button
                     type="button"
                     onClick={() => {
-                      setStartDate('2026-01-01');
-                      setEndDate('2026-12-31');
+                      setStartDate(getDaysAgo(todayIso, 29));
+                      setEndDate(todayIso);
                     }}
-                    className="text-[11px] font-semibold bg-gray-100 hover:bg-gray-200 text-gray-700 py-1.5 rounded-lg cursor-pointer"
+                    className="text-[11px] font-semibold bg-blue-50 hover:bg-blue-100 text-blue-700 py-1.5 rounded-lg cursor-pointer"
                   >
-                    Full Year 2026
+                    Last 30 Days
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStartDate(`${currentYear}-01-01`);
+                      setEndDate(`${currentYear}-12-31`);
+                    }}
+                    className="col-span-2 text-[11px] font-semibold bg-gray-100 hover:bg-gray-200 text-gray-700 py-1.5 rounded-lg cursor-pointer"
+                  >
+                    Full Year {currentYear}
                   </button>
                 </div>
 
@@ -229,8 +268,16 @@ export default function Dashboard() {
         </section>
 
         {/* Bottom Financial Cards */}
-        <FinancialCards
-          rangeLabel={rangeLabel}
+        <div className="mb-6">
+          <FinancialCards
+            rangeLabel={rangeLabel}
+            dateFilter={filterPayload}
+          />
+        </div>
+
+        {/* Sales Payment Overview Cards (ugu dambaysa) */}
+        <SalesSummaryCards
+          dateRange={rangeLabel}
           dateFilter={filterPayload}
         />
       </div>

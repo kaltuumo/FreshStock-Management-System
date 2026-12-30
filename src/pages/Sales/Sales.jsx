@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Sidebar from '../../components/Sidebar';
 import Topbar from '../../components/Topbar';
+import RecordSalePage from './RecordSalePage';
 import SalesHistoryModal from './SalesHistoryModal';
 import UpdateSalesModal from './UpdateSalesModal';
 import DeleteSalesModal from './DeleteSalesModal';
-import { getSales, createSale } from '../../api/salesApi';
-import { getAllCustomers } from '../../api/customersApi';
+import { getSales } from '../../api/salesApi';
 import {
   Plus,
   History,
@@ -19,19 +19,6 @@ import {
   Pencil,
   Trash2,
 } from 'lucide-react';
-
-const initialForm = {
-  customerId: '',
-  customer: '',
-  quantity: '50',
-  unitPrice: '1.00',
-  paymentStatus: 'Paid',
-  amountPaid: '',
-  method: 'Cash',
-  items: 'Avocado Stock',
-  date: '2026-12-27',
-  remarks: 'Sold in market',
-};
 
 const STORAGE_KEY = 'freshstock_sales_history_v1';
 
@@ -48,59 +35,14 @@ const fmtMoney = (v) =>
     maximumFractionDigits: 2,
   })}`;
 
-const getText = (value) => {
-  if (typeof value === 'string') return value.trim();
-  if (typeof value === 'number') return String(value);
-  return '';
-};
-
 const getSaleId = (row) =>
   String(row?._id || row?.id || row?.saleId || '').trim();
-
-const formatCustomerLabel = (c) => {
-  const fullName = [
-    c?.fullName,
-    c?.fullname,
-    c?.full_name,
-    c?.customerName,
-    c?.customer_name,
-    c?.name,
-  ].find((v) => getText(v));
-
-  const firstName = getText(c?.firstName);
-  const lastName = getText(c?.lastName);
-
-  const name = getText(fullName) || `${firstName} ${lastName}`.trim();
-
-  const address =
-    getText(c?.address) ||
-    getText(c?.fullAddress) ||
-    getText(c?.customerAddress) ||
-    getText(c?.location) ||
-    getText(c?.city);
-
-  if (name && address) return `${name} - ${address}`;
-  return name || address || '';
-};
-
-const extractCustomers = (response) => {
-  const possibleLists = [
-    response,
-    response?.data,
-    response?.result,
-    response?.customers,
-    response?.data?.data,
-    response?.data?.customers,
-    response?.result?.data,
-    response?.result?.customers,
-  ];
-  return possibleLists.find(Array.isArray) || [];
-};
 
 const resolvePaidAndTotal = (row) => {
   const qty = Math.max(0, toNum(row?.quantity, 0));
   const unitPrice = Math.max(0, toNum(row?.unitPrice, 0));
-  const fallbackTotal = round2(qty * unitPrice);
+  const unitType = String(row?.unitType || row?.unit || 'pcs').toLowerCase();
+  const fallbackTotal = round2(unitType === 'box' ? unitPrice : qty * unitPrice);
 
   const required = Math.max(
     0,
@@ -145,6 +87,7 @@ const normalizeSaleRow = (row) => {
     invoice: row.invoice || '',
     customer: row.customer || '',
     customerId: row.customerId || null,
+    unitType: row.unitType || row.unit || 'pcs',
     itemName: row.items || row.itemName || 'Avocado',
     itemCode: row.itemCode || row.invoice || 'AVO-01',
     quantity: toNum(row.quantity, 0),
@@ -164,7 +107,6 @@ const normalizeSaleRow = (row) => {
   };
 };
 
-// Remove duplicate rows by _id/id (keeps the latest occurrence)
 const dedupeSalesRows = (rows = []) => {
   const map = new Map();
   rows.forEach((row, index) => {
@@ -194,38 +136,18 @@ export default function Sales() {
   const [tableFilter, setTableFilter] = useState('all'); // 'all' | 'pending'
   const [statusFilter, setStatusFilter] = useState('all'); // 'all' | 'Paid' | 'Partial' | 'Pending'
 
-  const [form, setForm] = useState(initialForm);
-  const [customers, setCustomers] = useState([]);
-  const [loadingCustomers, setLoadingCustomers] = useState(false);
-
   const [history, setHistory] = useState(() => loadLocalSales());
   const [apiStats, setApiStats] = useState(null);
 
   const [loadingHistory, setLoadingHistory] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-
+  const [recordOpen, setRecordOpen] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
-  const [modalOpen, setModalOpen] = useState(false);
-
   const [editTarget, setEditTarget] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
 
   const [search, setSearch] = useState('');
   const [savedToast, setSavedToast] = useState('');
   const [errorToast, setErrorToast] = useState('');
-
-  const totalAmount = useMemo(() => {
-    const qty = parseFloat(form.quantity) || 0;
-    const price = parseFloat(form.unitPrice) || 0;
-    return (qty * price).toFixed(2);
-  }, [form.quantity, form.unitPrice]);
-
-  const computedAmountPaid = useMemo(() => {
-    const total = toNum(totalAmount);
-    if (form.paymentStatus === 'Paid') return total;
-    if (form.paymentStatus === 'Pending') return 0;
-    return Math.max(0, Math.min(total, toNum(form.amountPaid)));
-  }, [form.paymentStatus, form.amountPaid, totalAmount]);
 
   const stats = useMemo(() => {
     const activeRows = history.filter((r) => r.status !== 'Cancelled');
@@ -260,7 +182,6 @@ export default function Sales() {
       totalRevenue,
       totalPaid,
       totalRemaining,
-      todaySales: apiStats?.todaySales,
     };
   }, [history, apiStats]);
 
@@ -282,6 +203,7 @@ export default function Sales() {
         r.customer,
         r.itemName,
         r.itemCode,
+        r.unitType,
         paymentStatus,
         r.remarks,
       ]
@@ -297,36 +219,6 @@ export default function Sales() {
       // Ignore storage errors
     }
   }, [history]);
-
-  const fetchCustomers = useCallback(async () => {
-    setLoadingCustomers(true);
-    try {
-      const response = await getAllCustomers();
-      const list = extractCustomers(response);
-
-      const validCustomers = list
-        .filter((customer) => {
-          const id = customer?._id || customer?.id;
-          const label = formatCustomerLabel(customer);
-          return Boolean(id && label);
-        })
-        .map((customer) => ({
-          ...customer,
-          _id: customer._id || customer.id,
-          displayName: formatCustomerLabel(customer),
-        }));
-
-      setCustomers(validCustomers);
-    } catch (err) {
-      setErrorToast(
-        err?.response?.data?.message ||
-          err?.message ||
-          'Customer-ka lama soo aqrin karin.'
-      );
-    } finally {
-      setLoadingCustomers(false);
-    }
-  }, []);
 
   const fetchHistory = useCallback(async () => {
     setLoadingHistory(true);
@@ -351,110 +243,24 @@ export default function Sales() {
 
   useEffect(() => {
     fetchHistory();
-    fetchCustomers();
-  }, [fetchHistory, fetchCustomers]);
+  }, [fetchHistory]);
 
-  const handleOpenCreateModal = async () => {
-    setModalOpen(true);
-    if (customers.length === 0) {
-      await fetchCustomers();
+  const handleCreatedFromPage = async (createdRow, meta) => {
+    if (createdRow) {
+      const normalized = normalizeSaleRow({
+        ...createdRow,
+        id: getSaleId(createdRow) || String(Date.now()),
+      });
+      setHistory((prev) => dedupeSalesRows([normalized, ...prev]));
     }
-  };
-
-  const handleChange = (field, value) => {
-    setForm((prev) => ({ ...prev, [field]: value }));
-  };
-
-  const handleCustomerSelect = (selectedId) => {
-    const found = customers.find(
-      (c) => String(c._id || c.id) === String(selectedId)
+    setRecordOpen(false);
+    setSavedToast(
+      meta
+        ? `Sale recorded: -${meta.qty} ${meta.unitType} (${fmtMoney(meta.amount)}) — Paid ${fmtMoney(meta.paid)}, Rem ${fmtMoney(meta.remaining)}`
+        : 'Sale waa la diiwaangeliyay.'
     );
-
-    if (!found) {
-      setForm((prev) => ({ ...prev, customerId: '', customer: '' }));
-      return;
-    }
-
-    setForm((prev) => ({
-      ...prev,
-      customerId: found._id || found.id,
-      customer: formatCustomerLabel(found),
-    }));
-  };
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-
-    const qty = parseFloat(form.quantity) || 0;
-    const price = parseFloat(form.unitPrice) || 0;
-    const customerLabel = form.customer.trim();
-    const noteText = form.remarks.trim() || 'Sold in market';
-
-    if (!form.customerId || !customerLabel) {
-      setErrorToast('Fadlan dooro Customer (Full Name - Address).');
-      return;
-    }
-
-    if (qty <= 0 || price <= 0) {
-      setErrorToast('Fadlan geli Quantity (>0) iyo Unit Price (>0).');
-      return;
-    }
-
-    const amount = round2(qty * price);
-    let status = form.paymentStatus || 'Paid';
-    let paid = computedAmountPaid;
-
-    if (status === 'Partial') {
-      if (paid <= 0) {
-        setErrorToast(
-          'Partial payment wuxuu u baahan yahay Amount Paid (> 0), ama dooro Pending.'
-        );
-        return;
-      }
-      if (paid >= amount) {
-        paid = amount;
-        status = 'Paid';
-      }
-    }
-
-    const remaining = Math.max(0, round2(amount - paid));
-
-    setSubmitting(true);
-    setErrorToast('');
-
-    try {
-      const payload = {
-        customer: customerLabel,
-        customerId: form.customerId,
-        quantity: qty,
-        unitPrice: price,
-        amount,
-        amountPaid: paid,
-        method: form.method || 'Cash',
-        items: form.items || 'Avocado Stock',
-        note: noteText,
-        status,
-      };
-
-      const res = await createSale(payload);
-      const created = normalizeSaleRow(
-        res?.result || res?.data || { ...payload, id: String(Date.now()) }
-      );
-
-      setHistory((prev) => dedupeSalesRows([created, ...prev]));
-      setModalOpen(false);
-      setSavedToast(
-        `Sale recorded: -${qty} avocados (${fmtMoney(amount)}) — Paid ${fmtMoney(paid)}, Rem ${fmtMoney(remaining)}`
-      );
-      setTimeout(() => setSavedToast(''), 3500);
-      await fetchHistory();
-    } catch (err) {
-      setErrorToast(
-        err?.response?.data?.message || err?.message || 'Failed to record sale'
-      );
-    } finally {
-      setSubmitting(false);
-    }
+    setTimeout(() => setSavedToast(''), 3500);
+    await fetchHistory();
   };
 
   const handleOpenHistory = async () => {
@@ -515,24 +321,19 @@ export default function Sales() {
               Sales
             </h1>
             <p className="text-sm text-slate-500 mt-1">
-              Record avocado sales, quantities, totals, and history.
+              View avocado sales, totals, balances, and history.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
-              onClick={() => {
-                fetchHistory();
-                fetchCustomers();
-              }}
-              disabled={loadingHistory || loadingCustomers}
+              onClick={fetchHistory}
+              disabled={loadingHistory}
               className="inline-flex items-center gap-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-semibold text-sm px-3.5 py-2.5 rounded-xl cursor-pointer"
             >
               <RefreshCw
-                className={`w-4 h-4 ${
-                  loadingHistory || loadingCustomers ? 'animate-spin' : ''
-                }`}
+                className={`w-4 h-4 ${loadingHistory ? 'animate-spin' : ''}`}
               />
               Refresh
             </button>
@@ -553,7 +354,7 @@ export default function Sales() {
 
             <button
               type="button"
-              onClick={handleOpenCreateModal}
+              onClick={() => setRecordOpen(true)}
               className="inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm px-4 py-2.5 rounded-xl shadow-sm cursor-pointer"
             >
               <Plus className="w-4 h-4" />
@@ -756,7 +557,8 @@ export default function Sales() {
 
                         <td className="py-3.5 px-5 whitespace-nowrap">
                           <p className="font-bold text-slate-900">
-                            {toNum(row.quantity).toLocaleString()} pcs
+                            {toNum(row.quantity).toLocaleString()}{' '}
+                            {row.unitType || 'pcs'}
                           </p>
                           <p className="text-xs text-slate-500">
                             Unit: {fmtMoney(row.unitPrice)}
@@ -816,152 +618,15 @@ export default function Sales() {
         </div>
       </div>
 
-      {modalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-slate-200 w-full max-w-lg shadow-xl overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
-              <h3 className="font-extrabold text-slate-900">Record Sale</h3>
-              <button
-                type="button"
-                onClick={() => setModalOpen(false)}
-                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-600 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSubmit} className="p-5 space-y-4 text-sm">
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Customer (Full Name - Address) *
-                </label>
-                <select
-                  value={form.customerId}
-                  onChange={(e) => handleCustomerSelect(e.target.value)}
-                  disabled={loadingCustomers}
-                  required
-                  className="w-full border border-slate-200 rounded-xl px-3 py-2 outline-none focus:ring-2 focus:ring-blue-500/20 bg-white disabled:bg-slate-100"
-                >
-                  <option value="">
-                    {loadingCustomers
-                      ? 'Soo raraya customers...'
-                      : customers.length > 0
-                        ? 'Select Customer (Full Name - Address)'
-                        : 'No customers found'}
-                  </option>
-                  {customers.map((cust) => (
-                    <option key={cust._id} value={cust._id}>
-                      {cust.displayName}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Quantity *
-                  </label>
-                  <input
-                    type="number"
-                    value={form.quantity}
-                    onChange={(e) => handleChange('quantity', e.target.value)}
-                    placeholder="50"
-                    required
-                    min="1"
-                    className="w-full border border-slate-200 rounded-xl px-3 py-2 outline-none focus:ring-2 focus:ring-blue-500/20"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Unit Price (USD) *
-                  </label>
-                  <input
-                    type="number"
-                    step="any"
-                    value={form.unitPrice}
-                    onChange={(e) => handleChange('unitPrice', e.target.value)}
-                    placeholder="1.00"
-                    required
-                    min="0.01"
-                    className="w-full border border-slate-200 rounded-xl px-3 py-2 outline-none focus:ring-2 focus:ring-blue-500/20"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Payment Status *
-                  </label>
-                  <select
-                    value={form.paymentStatus}
-                    onChange={(e) => {
-                      const nextStatus = e.target.value;
-                      setForm((prev) => ({
-                        ...prev,
-                        paymentStatus: nextStatus,
-                        amountPaid:
-                          nextStatus === 'Paid'
-                            ? totalAmount
-                            : nextStatus === 'Pending'
-                              ? '0'
-                              : prev.amountPaid,
-                      }));
-                    }}
-                    className="w-full border border-slate-200 rounded-xl px-3 py-2 outline-none focus:ring-2 focus:ring-blue-500/20 bg-white"
-                  >
-                    <option value="Paid">Paid</option>
-                    <option value="Partial">Partial</option>
-                    <option value="Pending">Pending</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Amount Paid (USD)
-                  </label>
-                  <input
-                    type="number"
-                    step="any"
-                    min="0"
-                    max={totalAmount}
-                    disabled={form.paymentStatus !== 'Partial'}
-                    value={
-                      form.paymentStatus === 'Partial'
-                        ? form.amountPaid
-                        : computedAmountPaid
-                    }
-                    onChange={(e) => handleChange('amountPaid', e.target.value)}
-                    className="w-full border border-slate-200 rounded-xl px-3 py-2 outline-none focus:ring-2 focus:ring-blue-500/20 disabled:bg-slate-100"
-                  />
-                </div>
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setModalOpen(false)}
-                  className="px-4 py-2 rounded-xl border border-slate-200 text-slate-700 font-semibold hover:bg-slate-50 cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-semibold cursor-pointer"
-                >
-                  {submitting ? 'Saving...' : 'Save Sale'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+      {recordOpen && (
+        <RecordSalePage
+          onClose={() => setRecordOpen(false)}
+          onCreated={handleCreatedFromPage}
+        />
       )}
 
       {showHistory && (
         <SalesHistoryModal
-          isOpen={showHistory}
           rows={history}
           onClose={() => setShowHistory(false)}
           onRefresh={fetchHistory}
@@ -970,19 +635,19 @@ export default function Sales() {
 
       {editTarget && (
         <UpdateSalesModal
-          sale={editTarget}
+          row={editTarget}
           onClose={() => setEditTarget(null)}
           onUpdated={handleUpdatedFromModal}
         />
       )}
 
-     {deleteTarget && (
-  <DeleteSalesModal
-    row={deleteTarget}
-    onClose={() => setDeleteTarget(null)}
-    onDeleted={handleDeletedFromModal}
-  />
-)}
+      {deleteTarget && (
+        <DeleteSalesModal
+          row={deleteTarget}
+          onClose={() => setDeleteTarget(null)}
+          onDeleted={handleDeletedFromModal}
+        />
+      )}
     </div>
   );
 }

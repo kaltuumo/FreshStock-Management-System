@@ -23,6 +23,7 @@ const DEFAULT_STATS = {
   netAdjustmentQty: 0,
   totalStockInValue: 0,
   totalStockOut: 0,
+  pendingStockOutQty: 0,
   totalSalesQty: 0,
   totalReturnsQty: 0,
   approvedReturnsQty: 0,
@@ -165,6 +166,13 @@ const normalizeStatus = (row) =>
     .trim()
     .toLowerCase();
 
+// Stock Out: kaliya 'Done' ayaa lagu xisaabiyaa stock-ka; 'Pending' lama xisaabiyo.
+const isStockOutDone = (row) => {
+  const status = normalizeStatus(row);
+  if (status === 'cancelled' || status === 'pending') return false;
+  return status === 'done' || status === '';
+};
+
 function MiniSparkline({ stroke = '#10b981', fill = 'rgba(16,185,129,0.12)' }) {
   return (
     <svg viewBox="0 0 120 32" className="w-full h-7 mt-2 overflow-visible" fill="none">
@@ -269,7 +277,7 @@ export default function StateCard({
           'stockout',
           'items',
         ]).filter((row) => normalizeStatus(row) !== 'cancelled');
-        hasStockOutApiData = stockOutList.length > 0;
+        hasStockOutApiData = true;
       } else {
         hadError = true;
       }
@@ -279,7 +287,16 @@ export default function StateCard({
           ? stockOutStatsResult.value?.data || stockOutStatsResult.value || {}
           : {};
 
-      const computedStockOutQty = stockOutList.reduce(
+      const doneStockOutList = stockOutList.filter(isStockOutDone);
+      const pendingStockOutList = stockOutList.filter(
+        (row) => normalizeStatus(row) === 'pending'
+      );
+
+      const computedStockOutQty = doneStockOutList.reduce(
+        (sum, row) => sum + getQuantity(row),
+        0
+      );
+      const pendingStockOutQty = pendingStockOutList.reduce(
         (sum, row) => sum + getQuantity(row),
         0
       );
@@ -302,6 +319,7 @@ export default function StateCard({
         0
       );
 
+      // Kaliya Done Stock Out ayaa lagu xisaabiyaa; Pending lama daro
       const resolvedStockOutQty = hasStockOutApiData
         ? computedStockOutQty
         : apiOutQty > 0
@@ -417,7 +435,7 @@ export default function StateCard({
         fallbackTodaysGross - todaysCancelledReturnsAmount
       );
 
-      // Current Stock reflects Stock In (already adjusted by +increase / -decrease)
+      // Current Stock reflects Stock In (already adjusted by +increase / -decrease) minus Done Stock Out only
       const rawCurrentStock =
         resolvedStockIn -
         resolvedStockOutQty -
@@ -433,6 +451,7 @@ export default function StateCard({
         netAdjustmentQty,
         totalStockInValue: resolvedStockInValue,
         totalStockOut: resolvedStockOutQty,
+        pendingStockOutQty,
         totalSalesQty: resolvedSalesQty,
         totalReturnsQty: approvedReturnsQty,
         approvedReturnsQty,
@@ -505,8 +524,9 @@ export default function StateCard({
     {
       label: 'Total Stock Out',
       value: loading ? '...' : formatNumber(stats.totalStockOut),
-      badge: '+0%',
-      badgeColor: 'text-slate-400',
+      badge: stats.pendingStockOutQty > 0 ? `${formatNumber(stats.pendingStockOutQty)} pending` : '+0%',
+      badgeColor: stats.pendingStockOutQty > 0 ? 'text-amber-600' : 'text-slate-400',
+      sub: stats.pendingStockOutQty > 0 ? 'Done only in stock calc' : null,
       icon: PackageMinus,
       iconBg: 'bg-rose-50 text-rose-600 border-rose-200',
       stroke: '#f43f5e',

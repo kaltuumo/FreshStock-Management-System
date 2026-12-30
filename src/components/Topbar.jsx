@@ -1,13 +1,92 @@
-import React from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Search, Bell, ChevronDown, Menu } from 'lucide-react';
+
+const STORAGE_KEYS = ['user', 'currentUser', 'authUser', 'loggedInUser'];
+
+const resolveAvatar = (user) =>
+  user?.avatar ||
+  user?.avatarUrl ||
+  user?.photo ||
+  user?.image ||
+  user?.profileImage ||
+  '';
+
+const readStoredUser = () => {
+  if (typeof window === 'undefined') return null;
+
+  for (const key of STORAGE_KEYS) {
+    const raw = localStorage.getItem(key) || sessionStorage.getItem(key);
+    if (!raw) continue;
+    try {
+      const parsed = JSON.parse(raw);
+      const candidate = parsed?.user || parsed?.data?.user || parsed?.data || parsed;
+      if (candidate && typeof candidate === 'object') {
+        return candidate;
+      }
+    } catch {
+      // ignore invalid JSON
+    }
+  }
+  return null;
+};
 
 export default function Topbar({
   setSidebarOpen = () => {},
   searchValue = '',
   onSearchChange = () => {},
   notificationsCount = 2,
-  userName = 'Admin',
+  user: userProp = null,
+  userName,
+  userRole,
+  userAvatar,
 }) {
+  const [storedUser, setStoredUser] = useState(() => readStoredUser());
+  const [imgError, setImgError] = useState(false);
+
+  useEffect(() => {
+    const syncUser = () => {
+      setStoredUser(readStoredUser());
+      setImgError(false);
+    };
+
+    syncUser();
+    window.addEventListener('storage', syncUser);
+    window.addEventListener('auth-user-updated', syncUser);
+
+    return () => {
+      window.removeEventListener('storage', syncUser);
+      window.removeEventListener('auth-user-updated', syncUser);
+    };
+  }, [userProp]);
+
+  const activeUser = userProp || storedUser || {};
+
+  const displayName =
+    userName ||
+    activeUser?.fullname ||
+    activeUser?.fullName ||
+    activeUser?.name ||
+    activeUser?.email ||
+    'Admin';
+
+  const displayRole =
+    userRole ||
+    activeUser?.role ||
+    activeUser?.userRole ||
+    'Staff';
+
+  const rawAvatar = userAvatar || resolveAvatar(activeUser);
+
+  const fallbackAvatar = useMemo(
+    () =>
+      `https://ui-avatars.com/api/?name=${encodeURIComponent(
+        displayName
+      )}&background=facc15&color=073b1d&bold=true`,
+    [displayName]
+  );
+
+  const avatarSrc = rawAvatar && !imgError ? rawAvatar : fallbackAvatar;
+
   return (
     <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
       <div className="flex items-center gap-3 w-full max-w-md">
@@ -45,15 +124,19 @@ export default function Topbar({
           )}
         </button>
 
-        <div className="flex items-center gap-2 cursor-pointer">
+        <div className="flex items-center gap-2.5 cursor-pointer">
           <img
-            src={`https://ui-avatars.com/api/?name=${encodeURIComponent(
-              userName
-            )}&background=facc15&color=073b1d&bold=true`}
-            alt={userName}
-            className="w-9 h-9 rounded-full object-cover border border-gray-200"
+            src={avatarSrc}
+            alt={displayName}
+            onError={() => setImgError(true)}
+            className="w-9 h-9 rounded-full object-cover border border-gray-200 shrink-0"
           />
-          <span className="text-sm font-semibold text-gray-800">{userName}</span>
+          <div className="leading-tight text-left">
+            <p className="text-sm font-semibold text-gray-800">{displayName}</p>
+            <p className="text-[11px] font-medium text-emerald-700">
+              {displayRole}
+            </p>
+          </div>
           <ChevronDown className="w-4 h-4 text-gray-500" />
         </div>
       </div>

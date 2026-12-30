@@ -3,10 +3,12 @@ import axios from 'axios';
 import Sidebar from '../../components/Sidebar';
 import Topbar from '../../components/Topbar';
 import AddUsers from './AddUsers';
+import UserDetailModal from './UserDetailModal';
 import UpdateUser from './UpdateUser';
 import DeleteUser from './DeleteUser';
 import {
   Plus,
+  Eye,
   SquarePen,
   Trash2,
   Save,
@@ -14,6 +16,7 @@ import {
   X,
   RefreshCw,
   ShieldCheck,
+  User as UserIcon,
 } from 'lucide-react';
 
 const API_BASE_URL =
@@ -65,6 +68,9 @@ const normalizeUser = (u, idx = 0) => ({
   phone: u?.phone || '-',
   role: normalizeRoleForUi(u?.role),
   status: normalizeStatusForUi(u?.status),
+  avatar:
+    u?.avatar || u?.avatarUrl || u?.photo || u?.image || u?.profileImage || '',
+  createdAt: u?.createdAt || '',
   createdDate: u?.createdDate || '',
   createdTime: u?.createdTime || '',
   updateDate: u?.updateDate || '',
@@ -74,22 +80,31 @@ const normalizeUser = (u, idx = 0) => ({
 const rolesData = [
   {
     role: 'Admin',
-    description: 'Full access to dashboard, inventory, sales, reports, users and settings.',
-    permissions: ['All Modules', 'Manage Users', 'System Settings', 'View Reports'],
+    description:
+      'Full access to dashboard, inventory, sales, reports, users and settings.',
+    permissions: [
+      'All Modules',
+      'Manage Users',
+      'System Settings',
+      'View Reports',
+    ],
   },
   {
     role: 'Manager',
-    description: 'Manage stock, suppliers, customers, sales, expenses and view reports.',
+    description:
+      'Manage stock, suppliers, customers, sales, expenses and view reports.',
     permissions: ['Stock In/Out', 'Sales', 'Expenses', 'View Reports'],
   },
   {
     role: 'Sales',
-    description: 'Create sales invoices, manage customers and check available stock.',
+    description:
+      'Create sales invoices, manage customers and check available stock.',
     permissions: ['Create Sales', 'View Inventory', 'Manage Customers'],
   },
   {
     role: 'Storekeeper',
-    description: 'Handle stock-in, stock-out, inventory tracking and adjustments.',
+    description:
+      'Handle stock-in, stock-out, inventory tracking and adjustments.',
     permissions: ['Stock In/Out', 'Inventory', 'Stock Adjustments'],
   },
 ];
@@ -117,6 +132,7 @@ export default function Users() {
   });
 
   const [isAddOpen, setIsAddOpen] = useState(false);
+  const [detailUser, setDetailUser] = useState(null);
   const [updatingUser, setUpdatingUser] = useState(null);
   const [deletingUser, setDeletingUser] = useState(null);
   const [toast, setToast] = useState('');
@@ -369,8 +385,27 @@ export default function Users() {
                         <td className="py-4 px-5 text-gray-700 font-semibold">
                           {startIndex + idx + 1}
                         </td>
-                        <td className="py-4 px-5 font-bold text-gray-900">
-                          {user.fullname}
+                        <td className="py-4 px-5">
+                          <button
+                            type="button"
+                            onClick={() => setDetailUser(user)}
+                            className="flex items-center gap-3 text-left group cursor-pointer"
+                          >
+                            <div className="w-9 h-9 rounded-xl bg-emerald-100 border border-emerald-200 overflow-hidden flex items-center justify-center shrink-0">
+                              {user.avatar ? (
+                                <img
+                                  src={user.avatar}
+                                  alt={user.fullname}
+                                  className="w-full h-full object-cover"
+                                />
+                              ) : (
+                                <UserIcon className="w-4 h-4 text-[#0b7a3e]" />
+                              )}
+                            </div>
+                            <span className="font-bold text-gray-900 group-hover:text-[#0b7a3e] transition-colors">
+                              {user.fullname}
+                            </span>
+                          </button>
                         </td>
                         <td className="py-4 px-5 text-gray-600">
                           {user.email}
@@ -393,6 +428,14 @@ export default function Users() {
                         </td>
                         <td className="py-4 px-5">
                           <div className="flex items-center justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setDetailUser(user)}
+                              title="View Details"
+                              className="w-8 h-8 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-[#0b7a3e] flex items-center justify-center transition cursor-pointer"
+                            >
+                              <Eye className="w-4 h-4" />
+                            </button>
                             <button
                               type="button"
                               onClick={() => setUpdatingUser(user)}
@@ -577,6 +620,15 @@ export default function Users() {
         onSuccess={async () => {
           showToast('User added.');
           await fetchUsers();
+        }}
+      />
+
+      {/* User Detail Modal */}
+      <UserDetailModal
+        user={detailUser}
+        onClose={() => setDetailUser(null)}
+        onEdit={(u) => {
+          setUpdatingUser(u);
         }}
       />
 

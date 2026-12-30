@@ -54,6 +54,10 @@ const getRawDate = (item) =>
   item?.createdAt ||
   item?.updatedAt ||
   item?.date ||
+  item?.saleDate ||
+  item?.expenseDate ||
+  item?.stockInDate ||
+  item?.returnDate ||
   item?.createdDate ||
   '';
 
@@ -129,6 +133,29 @@ const normalizeStatus = (row) =>
     .trim()
     .toLowerCase();
 
+// Helper si StockIn loogu diro token haddii API-gu u baahdo
+const fetchStockInSafe = async () => {
+  try {
+    return await getStockIn('/all-stockin');
+  } catch (err) {
+    const token = localStorage.getItem('token');
+    if (!token) throw err;
+
+    const res = await fetch(
+      'https://fresh-stock-management-system-api.vercel.app/api/stockin/all-stockin',
+      {
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+      }
+    );
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data?.message || `HTTP ${res.status}`);
+    return data;
+  }
+};
+
 export default function RecentActivities({ items, limit = 5, onViewAll }) {
   const [activities, setActivities] = useState(Array.isArray(items) ? items : []);
   const [loading, setLoading] = useState(!Array.isArray(items));
@@ -157,7 +184,7 @@ export default function RecentActivities({ items, limit = 5, onViewAll }) {
         ] = await Promise.allSettled([
           getSales(),
           returnsApi.getAllReturns(),
-          getStockIn('/all-stockin'),
+          fetchStockInSafe(),
           getAllExpenses(),
         ]);
 
@@ -173,7 +200,7 @@ export default function RecentActivities({ items, limit = 5, onViewAll }) {
             : [];
         const stockInList =
           stockInSettled.status === 'fulfilled'
-            ? extractList(stockInSettled.value, ['stockIns', 'items'])
+            ? extractList(stockInSettled.value, ['stockIns', 'stockIn', 'items'])
             : [];
         const expensesList =
           expensesSettled.status === 'fulfilled'
