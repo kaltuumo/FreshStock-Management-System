@@ -19,8 +19,10 @@ const toSafeNumber = (val, fallback = 0) => {
 
 const formatCurrency = (val) => {
   const num = toSafeNumber(val, 0);
-  const hasDecimals = Math.abs(num % 1) > 0;
-  return `$${num.toLocaleString(undefined, {
+  const sign = num < 0 ? '-' : '';
+  const abs = Math.abs(num);
+  const hasDecimals = Math.abs(abs % 1) > 0;
+  return `${sign}$${abs.toLocaleString(undefined, {
     minimumFractionDigits: hasDecimals ? 2 : 0,
     maximumFractionDigits: 2,
   })}`;
@@ -187,17 +189,24 @@ export default function ProfitSummary({
         );
 
         const apiStats = salesPayload?.stats || {};
-        const sales =
-          salesTotal !== undefined
-            ? toSafeNumber(salesTotal, computedSales)
+        const fallbackSales =
+          apiStats.netSales !== undefined
+            ? toSafeNumber(apiStats.netSales, computedSales)
             : apiStats.totalSales !== undefined
               ? toSafeNumber(apiStats.totalSales, computedSales)
               : computedSales;
 
+        const sales =
+          salesTotal !== undefined
+            ? toSafeNumber(salesTotal, fallbackSales)
+            : fallbackSales;
+
         // 2) Expenses
         const expensesList =
           expensesSettled.status === 'fulfilled'
-            ? extractList(expensesSettled.value, ['expenses'])
+            ? extractList(expensesSettled.value, ['expenses']).filter(
+                (item) => normalizeStatus(item) !== 'cancelled'
+              )
             : [];
         const computedExpenses = expensesList.reduce(
           (sum, item) => sum + getExpenseAmount(item),
@@ -250,7 +259,7 @@ export default function ProfitSummary({
           0
         );
 
-        // 6) Returns: Kaliya Approved ayaa laga jarayaa Current Stock
+        // 6) Returns (Approved customer returns kuma jaraan Current Stock)
         const returnsList =
           returnsSettled.status === 'fulfilled'
             ? extractList(returnsSettled.value, ['returns'])
@@ -267,13 +276,7 @@ export default function ProfitSummary({
         const computedCurrentStock =
           currentStock !== undefined
             ? toSafeNumber(currentStock, 0)
-            : Math.max(
-                0,
-                totalStockInQty -
-                  resolvedStockOutQty -
-                  totalSalesQty -
-                  totalApprovedReturnsQty
-              );
+            : Math.max(0, totalStockInQty - resolvedStockOutQty - totalSalesQty);
 
         const computedNetProfit = sales - expenses;
 
@@ -320,11 +323,22 @@ export default function ProfitSummary({
     refreshKey,
   ]);
 
+  const numericSales =
+    salesTotal !== undefined ? toSafeNumber(salesTotal, 0) : summary.sales;
+  const numericExpenses =
+    expensesTotal !== undefined ? toSafeNumber(expensesTotal, 0) : summary.expenses;
+  const numericNetProfit =
+    netProfit !== undefined
+      ? toSafeNumber(netProfit, numericSales - numericExpenses)
+      : numericSales - numericExpenses;
+
+  const isLoss = numericNetProfit < 0;
+
   const rawChartData = hasExternalSummary
     ? data
     : [
-        { name: 'Sales', value: summary.sales, color: '#16a34a' },
-        { name: 'Expenses', value: summary.expenses, color: '#4ade80' },
+        { name: 'Sales', value: numericSales, color: '#16a34a' },
+        { name: 'Expenses', value: numericExpenses, color: '#4ade80' },
       ];
 
   const hasChartValues = rawChartData.some(
@@ -337,21 +351,15 @@ export default function ProfitSummary({
 
   const displayNetProfit = summary.loading
     ? '...'
-    : netProfit !== undefined
-      ? formatCurrency(netProfit)
-      : formatCurrency(summary.netProfit);
+    : formatCurrency(numericNetProfit);
 
   const displaySales = summary.loading
     ? '...'
-    : salesTotal !== undefined
-      ? formatCurrency(salesTotal)
-      : formatCurrency(summary.sales);
+    : formatCurrency(numericSales);
 
   const displayExpenses = summary.loading
     ? '...'
-    : expensesTotal !== undefined
-      ? formatCurrency(expensesTotal)
-      : formatCurrency(summary.expenses);
+    : formatCurrency(numericExpenses);
 
   const displayCurrentStock = summary.loading
     ? '...'
@@ -360,27 +368,31 @@ export default function ProfitSummary({
       : formatNumber(summary.currentStock);
 
   return (
-    <div className="bg-white rounded-2xl p-5 shadow-sm border border-gray-100 flex flex-col justify-between h-full">
-      <div className="flex items-center justify-between gap-2 mb-2">
-        <div className="flex items-center gap-2">
-          <Trophy className="w-5 h-5 text-[#f59e0b]" />
-          <h3 className="font-bold text-gray-900 text-base">Profit Summary</h3>
+    <div className="rounded-3xl bg-[#f6fcf8] p-5 sm:p-6 shadow-sm border border-emerald-200/80 flex flex-col justify-between h-full">
+      <div className="flex items-center justify-between gap-2 mb-3">
+        <div className="flex items-center gap-2.5">
+          <div className="w-9 h-9 rounded-full bg-emerald-50 border border-emerald-200 flex items-center justify-center">
+            <Trophy className="w-4 h-4 text-[#f59e0b]" />
+          </div>
+          <h3 className="font-extrabold text-[#0f172a] text-lg tracking-tight">
+            Profit Summary
+          </h3>
         </div>
-        <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-[#e8f2ff] text-[#2563eb]">
+        <span className="text-xs font-semibold px-3.5 py-1.5 rounded-full bg-emerald-50/90 text-[#15803d] border border-emerald-200">
           Current Stock: {displayCurrentStock}
         </span>
       </div>
 
-      <div className="flex flex-col sm:flex-row items-center justify-around gap-4 my-auto">
-        <div className="relative w-44 h-44">
+      <div className="flex flex-col sm:flex-row items-center justify-around gap-6 my-auto py-1">
+        <div className="relative w-48 h-48 shrink-0">
           <ResponsiveContainer width="100%" height="100%">
             <PieChart>
               <Pie
                 data={chartData}
                 cx="50%"
                 cy="50%"
-                innerRadius={52}
-                outerRadius={76}
+                innerRadius={58}
+                outerRadius={84}
                 paddingAngle={0}
                 cornerRadius={0}
                 dataKey="value"
@@ -390,7 +402,7 @@ export default function ProfitSummary({
                 {chartData.map((entry, index) => (
                   <Cell
                     key={`cell-${index}`}
-                    fill={entry.color}
+                    fill={entry.color || '#16a34a'}
                     stroke="none"
                   />
                 ))}
@@ -404,43 +416,64 @@ export default function ProfitSummary({
               />
             </PieChart>
           </ResponsiveContainer>
-          <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-            <span className="text-xl font-extrabold text-gray-900">
+          <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none px-2 text-center">
+            <span
+              className={`text-2xl font-extrabold leading-tight ${
+                isLoss ? 'text-rose-600' : 'text-[#2563eb]'
+              }`}
+            >
               {displayNetProfit}
             </span>
-            <span className="text-[11px] font-medium text-gray-500">
+            <span className="text-xs font-medium text-[#2563eb] mt-0.5">
               Net Profit
             </span>
           </div>
         </div>
 
-        <div className="space-y-3 w-full sm:w-auto px-2">
+        <div className="space-y-3.5 w-full sm:w-auto min-w-[210px] px-2">
           <div className="flex items-center justify-between gap-8 text-sm">
-            <span className="flex items-center gap-2 text-gray-700 font-medium">
+            <span className="flex items-center gap-2.5 text-slate-700 font-medium">
               <span className="w-3 h-3 rounded-full bg-[#16a34a]" />
               Sales
             </span>
-            <span className="font-bold text-gray-900">{displaySales}</span>
+            <span className="font-extrabold text-slate-900 tabular-nums">
+              {displaySales}
+            </span>
           </div>
           <div className="flex items-center justify-between gap-8 text-sm">
-            <span className="flex items-center gap-2 text-gray-700 font-medium">
+            <span className="flex items-center gap-2.5 text-slate-700 font-medium">
               <span className="w-3 h-3 rounded-full bg-[#4ade80]" />
               Expenses
             </span>
-            <span className="font-bold text-gray-900">{displayExpenses}</span>
+            <span className="font-extrabold text-slate-900 tabular-nums">
+              {displayExpenses}
+            </span>
           </div>
-          <div className="flex items-center justify-between gap-8 text-sm pt-2">
-            <span className="flex items-center gap-2 text-gray-700 font-medium">
+          <div className="flex items-center justify-between gap-8 text-sm pt-3 border-t border-emerald-200/70">
+            <span className="flex items-center gap-2.5 text-[#2563eb] font-semibold">
               <span className="w-3 h-3 rounded-full bg-[#2563eb]" />
+              Net Profit
+            </span>
+            <span
+              className={`font-extrabold tabular-nums ${
+                isLoss ? 'text-rose-600' : 'text-[#2563eb]'
+              }`}
+            >
+              {displayNetProfit}
+            </span>
+          </div>
+          <div className="flex items-center justify-between gap-8 text-sm pt-1">
+            <span className="flex items-center gap-2.5 text-slate-700 font-medium">
+              <span className="w-3 h-3 rounded-full bg-[#16a34a]" />
               Current Stock
             </span>
             <div className="text-right">
-              <span className="font-bold text-gray-900">
+              <span className="font-extrabold text-slate-900 tabular-nums">
                 {displayCurrentStock}
               </span>
               {summary.totalReturnsQty > 0 ? (
                 <p className="text-[11px] font-semibold text-rose-600">
-                  -{formatNumber(summary.totalReturnsQty)} approved returns
+                  {formatNumber(summary.totalReturnsQty)} approved returns
                 </p>
               ) : summary.pendingReturnsQty > 0 ? (
                 <p className="text-[11px] font-medium text-amber-600">
