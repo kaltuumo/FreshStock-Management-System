@@ -418,6 +418,9 @@ export default function StateCard({
         hadError = true;
       }
 
+      // ✅ Total Sales Qty: laga jaray approvedReturnsQty
+      const netSalesQty = Math.max(0, resolvedSalesQty - approvedReturnsQty);
+
       const netSales = Math.max(0, grossSales - cancelledReturnsAmount);
 
       const fallbackTodaysGross =
@@ -435,12 +438,11 @@ export default function StateCard({
         fallbackTodaysGross - todaysCancelledReturnsAmount
       );
 
-      // Current Stock reflects Stock In (already adjusted by +increase / -decrease) minus Done Stock Out only
+      // ✅ Current Stock: lagama jarin approvedReturnsQty
       const rawCurrentStock =
         resolvedStockIn -
         resolvedStockOutQty -
-        resolvedSalesQty -
-        approvedReturnsQty;
+        resolvedSalesQty;
       const stockVsSales = resolvedStockInValue - netSales;
 
       const finalStats = {
@@ -452,7 +454,7 @@ export default function StateCard({
         totalStockInValue: resolvedStockInValue,
         totalStockOut: resolvedStockOutQty,
         pendingStockOutQty,
-        totalSalesQty: resolvedSalesQty,
+        totalSalesQty: netSalesQty,
         totalReturnsQty: approvedReturnsQty,
         approvedReturnsQty,
         cancelledReturnsQty,
@@ -537,6 +539,10 @@ export default function StateCard({
       value: loading ? '...' : formatNumber(stats.totalSalesQty),
       badge: '+14%',
       badgeColor: 'text-blue-600',
+      sub:
+        stats.approvedReturnsQty > 0
+          ? `-${formatNumber(stats.approvedReturnsQty)} approved returns`
+          : null,
       icon: ShoppingCart,
       iconBg: 'bg-blue-50 text-blue-600 border-blue-200',
       stroke: '#3b82f6',
@@ -546,22 +552,10 @@ export default function StateCard({
       label: 'Current Stock',
       value: loading ? '...' : formatNumber(stats.currentStock),
       sub:
-        stats.netAdjustmentQty !== 0 || stats.approvedReturnsQty > 0
-          ? `${
-              stats.netAdjustmentQty !== 0
-                ? `${stats.netAdjustmentQty >= 0 ? '+' : ''}${formatNumber(
-                    stats.netAdjustmentQty
-                  )} adj`
-                : ''
-            }${
-              stats.netAdjustmentQty !== 0 && stats.approvedReturnsQty > 0
-                ? ' · '
-                : ''
-            }${
-              stats.approvedReturnsQty > 0
-                ? `-${formatNumber(stats.approvedReturnsQty)} approved returns`
-                : ''
-            }`
+        stats.netAdjustmentQty !== 0
+          ? `${stats.netAdjustmentQty >= 0 ? '+' : ''}${formatNumber(
+              stats.netAdjustmentQty
+            )} adj`
           : null,
       icon: Box,
       iconBg: 'bg-purple-50 text-purple-600 border-purple-200',

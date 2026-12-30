@@ -1,6 +1,19 @@
 import React from "react";
 import { X } from "lucide-react";
 
+const getProductCondition = (item) =>
+  item?.productCondition ??
+  item?.condition ??
+  item?.itemCondition ??
+  item?.statusCondition ??
+  "-";
+
+const getReturnReason = (item) =>
+  item?.returnReason ??
+  item?.return_reason ??
+  item?.reason ??
+  "-";
+
 export default function ReturnDetails({
   item,
   onClose,
@@ -9,6 +22,9 @@ export default function ReturnDetails({
   deleting = false,
 }) {
   if (!item) return null;
+
+  const productCondition = getProductCondition(item);
+  const returnReason = getReturnReason(item);
 
   return (
     <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4 no-print">
@@ -49,11 +65,25 @@ export default function ReturnDetails({
             <span className="font-semibold">{item.status}</span>
           </div>
           <div className="flex justify-between gap-4">
-            <span className="text-slate-500">Reason:</span>
-            <span className="text-right font-medium text-slate-800">
-              {item.reason || "-"}
+            <span className="text-slate-500">Product Condition:</span>
+            <span className="text-right font-semibold text-emerald-700">
+              {productCondition || "-"}
             </span>
           </div>
+          <div className="flex justify-between gap-4">
+            <span className="text-slate-500">Return Reason:</span>
+            <span className="text-right font-medium text-slate-800">
+              {returnReason || "-"}
+            </span>
+          </div>
+          {item.reason && item.reason !== returnReason && (
+            <div className="flex justify-between gap-4">
+              <span className="text-slate-500">Reason:</span>
+              <span className="text-right font-medium text-slate-800">
+                {item.reason}
+              </span>
+            </div>
+          )}
           <div className="flex justify-between gap-4">
             <span className="text-slate-500">Note:</span>
             <span className="text-right text-slate-700">

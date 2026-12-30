@@ -11,15 +11,45 @@ const apiClient = axios.create({
   },
 });
 
+apiClient.interceptors.request.use((config) => {
+  const token = localStorage.getItem("token");
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
+  }
+  return config;
+});
+
+const extractReturnsArray = (payload) => {
+  if (Array.isArray(payload)) return payload;
+  if (!payload || typeof payload !== "object") return [];
+  if (Array.isArray(payload.data)) return payload.data;
+  if (Array.isArray(payload.returns)) return payload.returns;
+  if (Array.isArray(payload.result)) return payload.result;
+  if (Array.isArray(payload.data?.returns)) return payload.data.returns;
+  if (Array.isArray(payload.data?.data)) return payload.data.data;
+  return [];
+};
+
 export const returnsApi = {
   getAllReturns: async ({ search = "", type = "", status = "" } = {}) => {
     const params = {};
-    if (search.trim()) params.search = search.trim();
+    if (String(search).trim()) params.search = String(search).trim();
     if (type) params.type = type;
     if (status) params.status = status;
 
     const { data } = await apiClient.get("/returns/all-returns", { params });
-    return data;
+    const list = extractReturnsArray(data);
+
+    // Waxay ilaalinaysaa qaabkii hore (data.data / data.returns) oo aan 0 noqon
+    if (Array.isArray(data)) return data;
+    if (data && typeof data === "object") {
+      return {
+        ...data,
+        data: Array.isArray(data.data) ? data.data : list,
+        returns: list,
+      };
+    }
+    return list;
   },
 
   createReturn: async (payload) => {

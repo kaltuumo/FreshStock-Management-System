@@ -19,8 +19,10 @@ const toSafeNumber = (val, fallback = 0) => {
 
 const formatCurrency = (val) => {
   const num = toSafeNumber(val, 0);
-  const hasDecimals = Math.abs(num % 1) > 0;
-  return `$${num.toLocaleString(undefined, {
+  const sign = num < 0 ? '-' : '';
+  const abs = Math.abs(num);
+  const hasDecimals = Math.abs(abs % 1) > 0;
+  return `${sign}$${abs.toLocaleString(undefined, {
     minimumFractionDigits: hasDecimals ? 2 : 0,
     maximumFractionDigits: 2,
   })}`;
@@ -320,11 +322,26 @@ export default function ProfitSummary({
     refreshKey,
   ]);
 
+  const numericSales =
+    salesTotal !== undefined ? toSafeNumber(salesTotal, 0) : summary.sales;
+  const numericExpenses =
+    expensesTotal !== undefined ? toSafeNumber(expensesTotal, 0) : summary.expenses;
+  const numericNetProfit =
+    netProfit !== undefined
+      ? toSafeNumber(netProfit, numericSales - numericExpenses)
+      : numericSales - numericExpenses;
+
+  const isLoss = numericNetProfit < 0;
+
   const rawChartData = hasExternalSummary
     ? data
     : [
-        { name: 'Sales', value: summary.sales, color: '#16a34a' },
-        { name: 'Expenses', value: summary.expenses, color: '#4ade80' },
+        { name: 'Sales', value: numericSales, color: '#16a34a' },
+        {
+          name: 'Expenses',
+          value: numericExpenses,
+          color: numericExpenses > 0 ? '#4ade80' : '#16a34a',
+        },
       ];
 
   const hasChartValues = rawChartData.some(
@@ -333,25 +350,19 @@ export default function ProfitSummary({
 
   const chartData = hasChartValues
     ? rawChartData
-    : [{ name: 'No Data', value: 1, color: '#e5e7eb' }];
+    : [{ name: 'No Data', value: 1, color: '#16a34a' }];
 
   const displayNetProfit = summary.loading
     ? '...'
-    : netProfit !== undefined
-      ? formatCurrency(netProfit)
-      : formatCurrency(summary.netProfit);
+    : formatCurrency(numericNetProfit);
 
   const displaySales = summary.loading
     ? '...'
-    : salesTotal !== undefined
-      ? formatCurrency(salesTotal)
-      : formatCurrency(summary.sales);
+    : formatCurrency(numericSales);
 
   const displayExpenses = summary.loading
     ? '...'
-    : expensesTotal !== undefined
-      ? formatCurrency(expensesTotal)
-      : formatCurrency(summary.expenses);
+    : formatCurrency(numericExpenses);
 
   const displayCurrentStock = summary.loading
     ? '...'
@@ -360,13 +371,15 @@ export default function ProfitSummary({
       : formatNumber(summary.currentStock);
 
   return (
-    <div className="bg-white rounded-2xl p-5 shadow-sm border border-gray-100 flex flex-col justify-between h-full">
+    <div className="rounded-3xl border border-emerald-100 bg-gradient-to-br from-white via-white to-emerald-50/50 p-5 shadow-sm flex flex-col justify-between h-full">
       <div className="flex items-center justify-between gap-2 mb-2">
         <div className="flex items-center gap-2">
-          <Trophy className="w-5 h-5 text-[#f59e0b]" />
+          <div className="w-8 h-8 rounded-xl bg-emerald-50 border border-emerald-200 text-[#16a34a] flex items-center justify-center">
+            <Trophy className="w-4 h-4 text-[#f59e0b]" />
+          </div>
           <h3 className="font-bold text-gray-900 text-base">Profit Summary</h3>
         </div>
-        <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-[#e8f2ff] text-[#2563eb]">
+        <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
           Current Stock: {displayCurrentStock}
         </span>
       </div>
@@ -384,14 +397,14 @@ export default function ProfitSummary({
                 paddingAngle={0}
                 cornerRadius={0}
                 dataKey="value"
-                stroke="none"
+                stroke="#16a34a"
+                strokeWidth={1}
                 isAnimationActive={false}
               >
                 {chartData.map((entry, index) => (
                   <Cell
                     key={`cell-${index}`}
-                    fill={entry.color}
-                    stroke="none"
+                    fill={entry.color || '#16a34a'}
                   />
                 ))}
               </Pie>
@@ -404,11 +417,15 @@ export default function ProfitSummary({
               />
             </PieChart>
           </ResponsiveContainer>
-          <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-            <span className="text-xl font-extrabold text-gray-900">
+          <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none px-2 text-center">
+            <span
+              className={`text-xl font-extrabold ${
+                isLoss ? 'text-rose-600' : 'text-[#2563eb]'
+              }`}
+            >
               {displayNetProfit}
             </span>
-            <span className="text-[11px] font-medium text-gray-500">
+            <span className="text-[11px] font-semibold text-[#2563eb]">
               Net Profit
             </span>
           </div>
@@ -424,14 +441,31 @@ export default function ProfitSummary({
           </div>
           <div className="flex items-center justify-between gap-8 text-sm">
             <span className="flex items-center gap-2 text-gray-700 font-medium">
-              <span className="w-3 h-3 rounded-full bg-[#4ade80]" />
+              <span
+                className={`w-3 h-3 rounded-full ${
+                  numericExpenses > 0 ? 'bg-[#4ade80]' : 'bg-[#16a34a]'
+                }`}
+              />
               Expenses
             </span>
             <span className="font-bold text-gray-900">{displayExpenses}</span>
           </div>
-          <div className="flex items-center justify-between gap-8 text-sm pt-2">
-            <span className="flex items-center gap-2 text-gray-700 font-medium">
+          <div className="flex items-center justify-between gap-8 text-sm pt-2 border-t border-emerald-100">
+            <span className="flex items-center gap-2 text-[#2563eb] font-medium">
               <span className="w-3 h-3 rounded-full bg-[#2563eb]" />
+              Net Profit
+            </span>
+            <span
+              className={`font-extrabold ${
+                isLoss ? 'text-rose-600' : 'text-[#2563eb]'
+              }`}
+            >
+              {displayNetProfit}
+            </span>
+          </div>
+          <div className="flex items-center justify-between gap-8 text-sm pt-1">
+            <span className="flex items-center gap-2 text-gray-700 font-medium">
+              <span className="w-3 h-3 rounded-full bg-[#16a34a]" />
               Current Stock
             </span>
             <div className="text-right">

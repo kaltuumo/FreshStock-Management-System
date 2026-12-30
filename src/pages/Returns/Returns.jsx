@@ -22,6 +22,47 @@ import DeleteReturn from "./DeleteReturn";
 
 const csvEscape = (value) => `"${String(value ?? "").replace(/"/g, '""')}"`;
 
+const pickText = (...values) => {
+  for (const val of values) {
+    if (typeof val === "string" && val.trim()) return val.trim();
+    if (val && typeof val === "object") {
+      const nested =
+        val.name ?? val.title ?? val.label ?? val.reason ?? val.value;
+      if (typeof nested === "string" && nested.trim()) return nested.trim();
+    }
+  }
+  return "";
+};
+
+const getReturnMeta = (item) => {
+  const productCondition = pickText(
+    item?.productCondition,
+    item?.condition,
+    item?.itemCondition,
+    item?.statusCondition,
+    item?.data?.productCondition,
+    item?.data?.condition
+  );
+
+  const returnReason = pickText(
+    item?.returnReason,
+    item?.return_reason,
+    item?.return_reson,
+    item?.reason,
+    item?.reasonText,
+    item?.data?.returnReason,
+    item?.data?.reason
+  );
+
+  const combinedReason = returnReason || productCondition || "-";
+
+  return {
+    productCondition: productCondition || "-",
+    returnReason: returnReason || "-",
+    combinedReason,
+  };
+};
+
 export default function Returns() {
   const [sidebarTab, setSidebarTab] = useState("returns");
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -105,17 +146,26 @@ export default function Returns() {
   }, []);
 
   const filteredReturns = useMemo(() => {
-    const targetType = activeTab === "customer" ? "Customer" : "Supplier";
+    const targetType = activeTab === "customer" ? "customer" : "supplier";
+    const targetStatus = statusFilter.trim().toLowerCase();
+    const q = searchTerm.trim().toLowerCase();
+
     return returnsList.filter((item) => {
-      const matchesType = item.type === targetType;
-      const matchesStatus = !statusFilter || item.status === statusFilter;
-      const q = searchTerm.trim().toLowerCase();
+      const matchesType =
+        String(item?.type || "").trim().toLowerCase() === targetType;
+      const matchesStatus =
+        !targetStatus ||
+        String(item?.status || "").trim().toLowerCase() === targetStatus;
+      const { productCondition, returnReason, combinedReason } =
+        getReturnMeta(item);
       const matchesSearch =
         !q ||
-        String(item.returnNo || "").toLowerCase().includes(q) ||
-        String(item.product || "").toLowerCase().includes(q) ||
-        String(item.reason || "").toLowerCase().includes(q) ||
-        String(item.note || "").toLowerCase().includes(q);
+        String(item?.returnNo || "").toLowerCase().includes(q) ||
+        String(item?.product || "").toLowerCase().includes(q) ||
+        productCondition.toLowerCase().includes(q) ||
+        returnReason.toLowerCase().includes(q) ||
+        combinedReason.toLowerCase().includes(q) ||
+        String(item?.note || "").toLowerCase().includes(q);
       return matchesType && matchesStatus && matchesSearch;
     });
   }, [returnsList, activeTab, statusFilter, searchTerm]);
@@ -156,23 +206,28 @@ export default function Returns() {
         "Return No.",
         "Type",
         "Product",
+        "Condition",
+        "Reason",
         "Qty",
         "Date",
         "Status",
-        "Reason",
         "Note",
       ],
-      ...filteredReturns.map((item, idx) => [
-        idx + 1,
-        item.returnNo || "-",
-        item.type || "-",
-        item.product || "-",
-        item.qty ?? 0,
-        item.date || item.createdDate || "-",
-        item.status || "Pending",
-        item.reason || "-",
-        item.note || "-",
-      ]),
+      ...filteredReturns.map((item, idx) => {
+        const meta = getReturnMeta(item);
+        return [
+          idx + 1,
+          item.returnNo || "-",
+          item.type || "-",
+          item.product || "-",
+          meta.productCondition,
+          meta.combinedReason,
+          item.qty ?? 0,
+          item.date || item.createdDate || "-",
+          item.status || "Pending",
+          item.note || "-",
+        ];
+      }),
     ];
     downloadCsv(rows, `${label}.csv`);
     setExportMenuOpen(false);
@@ -301,7 +356,11 @@ export default function Returns() {
             </div>
           )}
 
-          <ReturnsCard stats={stats} returnsCount={returnsList.length} />
+          <ReturnsCard
+            stats={stats}
+            returnsCount={returnsList.length}
+            returns={returnsList}
+          />
 
           {/* Sub Tabs + Filters */}
           <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 mb-5">
@@ -338,7 +397,7 @@ export default function Returns() {
                   type="text"
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
-                  placeholder="Search return no, product, reason, note..."
+                  placeholder="Search return no, product, condition, reason..."
                   className="pl-9 pr-3 py-2 text-sm bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500"
                 />
               </div>
@@ -351,6 +410,7 @@ export default function Returns() {
                 <option value="">All Status</option>
                 <option value="Pending">Pending</option>
                 <option value="Approved">Approved</option>
+                <option value="Cancelled">Cancelled</option>
               </select>
 
               <select
@@ -369,13 +429,14 @@ export default function Returns() {
           {/* Table Card */}
           <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
             <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse min-w-[720px] text-sm">
+              <table className="w-full text-left border-collapse min-w-[840px] text-sm">
                 <thead>
                   <tr className="border-b border-slate-100 text-slate-800 font-bold">
                     <th className="py-4 px-5 w-14">#</th>
                     <th className="py-4 px-5">Return No.</th>
                     <th className="py-4 px-5">Type</th>
                     <th className="py-4 px-5">Product</th>
+                    <th className="py-4 px-5">Reason</th>
                     <th className="py-4 px-5">Qty</th>
                     <th className="py-4 px-5">Date</th>
                     <th className="py-4 px-5">Status</th>
@@ -386,7 +447,7 @@ export default function Returns() {
                   {loading ? (
                     <tr>
                       <td
-                        colSpan={8}
+                        colSpan={9}
                         className="py-10 text-center text-slate-500 text-sm"
                       >
                         Loading returns...
@@ -395,7 +456,7 @@ export default function Returns() {
                   ) : paginatedReturns.length === 0 ? (
                     <tr>
                       <td
-                        colSpan={8}
+                        colSpan={9}
                         className="py-10 text-center text-slate-500 text-sm"
                       >
                         No returns found for this tab.
@@ -404,6 +465,11 @@ export default function Returns() {
                   ) : (
                     paginatedReturns.map((item, idx) => {
                       const itemId = item._id || item.id;
+                      const { productCondition, combinedReason } =
+                        getReturnMeta(item);
+                      const statusLower = String(item?.status || "")
+                        .trim()
+                        .toLowerCase();
                       return (
                         <tr
                           key={itemId}
@@ -418,7 +484,7 @@ export default function Returns() {
                           <td className="py-4 px-5">
                             <span
                               className={`inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold ${
-                                item.type === "Customer"
+                                String(item.type).toLowerCase() === "customer"
                                   ? "bg-rose-100 text-rose-700"
                                   : "bg-amber-100 text-amber-800"
                               }`}
@@ -428,9 +494,9 @@ export default function Returns() {
                           </td>
                           <td className="py-4 px-5 font-medium text-slate-800">
                             <div>{item.product}</div>
-                            {item.reason && (
-                              <div className="text-xs text-slate-500">
-                                Reason: {item.reason}
+                            {productCondition !== "-" && (
+                              <div className="text-xs font-semibold text-emerald-700">
+                                Condition: {productCondition}
                               </div>
                             )}
                             {item.note && (
@@ -438,6 +504,9 @@ export default function Returns() {
                                 Note: {item.note}
                               </div>
                             )}
+                          </td>
+                          <td className="py-4 px-5 text-slate-700 font-medium">
+                            {combinedReason}
                           </td>
                           <td className="py-4 px-5 font-semibold text-slate-900">
                             {item.qty}
@@ -448,9 +517,12 @@ export default function Returns() {
                           <td className="py-4 px-5">
                             <span
                               className={`inline-flex items-center px-3.5 py-1 rounded-full text-xs font-bold ${
-                                item.status === "Approved"
+                                statusLower === "approved"
                                   ? "bg-emerald-100 text-emerald-700"
-                                  : "bg-amber-100 text-amber-700"
+                                  : statusLower === "cancelled" ||
+                                      statusLower === "canceled"
+                                    ? "bg-rose-100 text-rose-700"
+                                    : "bg-amber-100 text-amber-700"
                               }`}
                             >
                               {item.status}
@@ -624,6 +696,12 @@ export default function Returns() {
                 Product
               </th>
               <th className="border border-slate-300 px-3 py-2 text-left">
+                Condition
+              </th>
+              <th className="border border-slate-300 px-3 py-2 text-left">
+                Reason
+              </th>
+              <th className="border border-slate-300 px-3 py-2 text-left">
                 Qty
               </th>
               <th className="border border-slate-300 px-3 py-2 text-left">
@@ -633,41 +711,44 @@ export default function Returns() {
                 Status
               </th>
               <th className="border border-slate-300 px-3 py-2 text-left">
-                Reason
-              </th>
-              <th className="border border-slate-300 px-3 py-2 text-left">
                 Note
               </th>
             </tr>
           </thead>
           <tbody>
-            {filteredReturns.map((item, idx) => (
-              <tr key={item._id || item.id || idx}>
-                <td className="border border-slate-300 px-3 py-2">{idx + 1}</td>
-                <td className="border border-slate-300 px-3 py-2 font-semibold">
-                  {item.returnNo}
-                </td>
-                <td className="border border-slate-300 px-3 py-2">{item.type}</td>
-                <td className="border border-slate-300 px-3 py-2">
-                  {item.product}
-                </td>
-                <td className="border border-slate-300 px-3 py-2 font-bold">
-                  {item.qty}
-                </td>
-                <td className="border border-slate-300 px-3 py-2">
-                  {item.date || item.createdDate || "-"}
-                </td>
-                <td className="border border-slate-300 px-3 py-2">
-                  {item.status}
-                </td>
-                <td className="border border-slate-300 px-3 py-2">
-                  {item.reason || "-"}
-                </td>
-                <td className="border border-slate-300 px-3 py-2">
-                  {item.note || "-"}
-                </td>
-              </tr>
-            ))}
+            {filteredReturns.map((item, idx) => {
+              const meta = getReturnMeta(item);
+              return (
+                <tr key={item._id || item.id || idx}>
+                  <td className="border border-slate-300 px-3 py-2">{idx + 1}</td>
+                  <td className="border border-slate-300 px-3 py-2 font-semibold">
+                    {item.returnNo}
+                  </td>
+                  <td className="border border-slate-300 px-3 py-2">{item.type}</td>
+                  <td className="border border-slate-300 px-3 py-2">
+                    {item.product}
+                  </td>
+                  <td className="border border-slate-300 px-3 py-2">
+                    {meta.productCondition}
+                  </td>
+                  <td className="border border-slate-300 px-3 py-2">
+                    {meta.combinedReason}
+                  </td>
+                  <td className="border border-slate-300 px-3 py-2 font-bold">
+                    {item.qty}
+                  </td>
+                  <td className="border border-slate-300 px-3 py-2">
+                    {item.date || item.createdDate || "-"}
+                  </td>
+                  <td className="border border-slate-300 px-3 py-2">
+                    {item.status}
+                  </td>
+                  <td className="border border-slate-300 px-3 py-2">
+                    {item.note || "-"}
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
