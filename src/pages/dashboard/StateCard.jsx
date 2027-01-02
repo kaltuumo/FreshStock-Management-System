@@ -21,7 +21,6 @@ const DEFAULT_STATS = {
   adjustmentIncreaseQty: 0,
   adjustmentDecreaseQty: 0,
   netAdjustmentQty: 0,
-  periodNetAdjustmentQty: 0,
   totalStockInValue: 0,
   totalStockOut: 0,
   pendingStockOutQty: 0,
@@ -162,21 +161,6 @@ const getRowDateStr = (row) => {
   return getMogadishuDate(row?.createdAt || row?.updatedAt || row?.date);
 };
 
-// Date Picker wuxuu saameeyaa cards-ka oo dhan marka laga reebo Total Stock In.
-const isWithinDateRange = (row, dateFilter) => {
-  const startDate = String(dateFilter?.startDate || '').slice(0, 10);
-  const endDate = String(dateFilter?.endDate || '').slice(0, 10);
-  if (!startDate && !endDate) return true;
-  const rowDate = getRowDateStr(row);
-  if (!rowDate) return false;
-  if (startDate && rowDate < startDate) return false;
-  if (endDate && rowDate > endDate) return false;
-  return true;
-};
-
-const hasActiveDateFilter = (dateFilter) =>
-  Boolean(dateFilter?.startDate || dateFilter?.endDate);
-
 const normalizeStatus = (row) =>
   String(row?.status ?? row?.returnStatus ?? row?.approvalStatus ?? '')
     .trim()
@@ -256,77 +240,44 @@ export default function StateCard({
       if (cancelled) return;
 
       let baseStockIn = 0;
-      let periodStockInQty = 0;
       let totalStockInValue = 0;
       let hadError = false;
 
       if (stockInResult.status === 'fulfilled') {
-        const allStockInList = extractList(stockInResult.value, ['stockIns']);
-        const periodStockInList = allStockInList.filter((row) =>
-          isWithinDateRange(row, dateFilter)
-        );
-
-        // Total Stock In waa global, date filter ma saameynayo.
-        baseStockIn = allStockInList.reduce(
-          (sum, item) => sum + getQuantity(item), 0
-        );
-        periodStockInQty = periodStockInList.reduce(
-          (sum, item) => sum + getQuantity(item), 0
-        );
-        totalStockInValue = periodStockInList.reduce(
-          (sum, item) => sum + getAmount(item), 0
-        );
+        const stockInList = extractList(stockInResult.value, ['stockIns']);
+        baseStockIn = stockInList.reduce((sum, item) => sum + getQuantity(item), 0);
+        totalStockInValue = stockInList.reduce((sum, item) => sum + getAmount(item), 0);
       } else {
         hadError = true;
       }
 
-      // Global adjustments: Total Stock In. Period adjustments: cards-ka kale.
+      // Stock Adjustments: increase (+) adds to Stock In, decrease (-) subtracts from Stock In
       let adjustmentIncreaseQty = 0;
       let adjustmentDecreaseQty = 0;
-      let periodAdjustmentIncreaseQty = 0;
-      let periodAdjustmentDecreaseQty = 0;
-
       if (adjustmentsResult.status === 'fulfilled') {
-        const allAdjList = extractList(adjustmentsResult.value, [
+        const adjList = extractList(adjustmentsResult.value, [
           'adjustments',
           'stockAdjustments',
         ]).filter((row) => normalizeStatus(row) !== 'cancelled');
 
-        const periodAdjList = allAdjList.filter((row) =>
-          isWithinDateRange(row, dateFilter)
-        );
-
-        allAdjList.forEach((row) => {
+        adjList.forEach((row) => {
           const signedQty = getAdjustmentSignedQty(row);
           if (signedQty >= 0) adjustmentIncreaseQty += signedQty;
           else adjustmentDecreaseQty += Math.abs(signedQty);
         });
-
-        periodAdjList.forEach((row) => {
-          const signedQty = getAdjustmentSignedQty(row);
-          if (signedQty >= 0) periodAdjustmentIncreaseQty += signedQty;
-          else periodAdjustmentDecreaseQty += Math.abs(signedQty);
-        });
       }
 
       const netAdjustmentQty = adjustmentIncreaseQty - adjustmentDecreaseQty;
-      const periodNetAdjustmentQty =
-        periodAdjustmentIncreaseQty - periodAdjustmentDecreaseQty;
 
       let stockOutList = [];
       let hasStockOutApiData = false;
       if (stockOutListResult.status === 'fulfilled') {
-        const allStockOutList = extractList(stockOutListResult.value, [
+        stockOutList = extractList(stockOutListResult.value, [
           'stockOuts',
           'stockout',
           'items',
-        ]);
-        stockOutList = allStockOutList.filter(
-          (row) =>
-            normalizeStatus(row) !== 'cancelled' &&
-            isWithinDateRange(row, dateFilter)
-        );
-        hasStockOutApiData = allStockOutList.length > 0;
+        ]).filter((row) => normalizeStatus(row) !== 'cancelled');
+        hasStockOutApiData = true;
       } else {
         hadError = true;
       }
@@ -359,9 +310,7 @@ export default function StateCard({
       const resolvedStockIn = resolvedBaseStockIn + netAdjustmentQty;
 
       const resolvedStockInValue =
-        !hasActiveDateFilter(dateFilter) &&
-        externalStats?.totalStockInValue !== undefined &&
-        totalStockInValue === 0
+        externalStats?.totalStockInValue !== undefined && totalStockInValue === 0
           ? toSafeNumber(externalStats.totalStockInValue, 0)
           : totalStockInValue;
 
@@ -373,34 +322,25 @@ export default function StateCard({
       // Kaliya Done Stock Out ayaa lagu xisaabiyaa; Pending lama daro
       const resolvedStockOutQty = hasStockOutApiData
         ? computedStockOutQty
-        : hasActiveDateFilter(dateFilter)
-          ? 0
-          : apiOutQty > 0
-            ? apiOutQty
-            : toSafeNumber(externalStats?.totalStockOut, 0);
+        : apiOutQty > 0
+          ? apiOutQty
+          : toSafeNumber(externalStats?.totalStockOut, 0);
 
       let salesPayload = null;
       let salesList = [];
       let hasSalesApiData = false;
       if (salesResult.status === 'fulfilled') {
         salesPayload = salesResult.value;
-        const allSalesList = extractList(salesPayload, ['sales', 'items']);
-        salesList = allSalesList.filter(
-          (row) =>
-            normalizeStatus(row) !== 'cancelled' &&
-            isWithinDateRange(row, dateFilter)
+        salesList = extractList(salesPayload, ['sales', 'items']).filter(
+          (row) => normalizeStatus(row) !== 'cancelled'
         );
-        hasSalesApiData = allSalesList.length > 0;
+        hasSalesApiData = salesList.length > 0;
       } else {
         hadError = true;
       }
 
       const historyList = Array.isArray(salesHistory)
-        ? salesHistory.filter(
-            (row) =>
-              normalizeStatus(row) !== 'cancelled' &&
-              isWithinDateRange(row, dateFilter)
-          )
+        ? salesHistory.filter((row) => normalizeStatus(row) !== 'cancelled')
         : [];
       const effectiveSalesList = hasSalesApiData ? salesList : historyList;
 
@@ -413,30 +353,24 @@ export default function StateCard({
         0
       );
 
-      // Wadarta Sales ee date range-ka la doortay.
-      const computedTodaysGrossSales = effectiveSalesList.reduce(
-        (sum, row) => sum + getAmount(row),
-        0
-      );
+      const todayStr = getMogadishuDate(new Date());
+      const computedTodaysGrossSales = effectiveSalesList.reduce((sum, row) => {
+        const rowDate = getRowDateStr(row);
+        return rowDate === todayStr ? sum + getAmount(row) : sum;
+      }, 0);
 
       const apiSalesStats = salesPayload?.stats ?? salesPayload?.data?.stats ?? {};
-      const resolvedSalesQty = hasSalesApiData || historyList.length > 0
+      const resolvedSalesQty = hasSalesApiData
         ? computedSalesQty
-        : hasActiveDateFilter(dateFilter)
-          ? 0
-          : toSafeNumber(
-              apiSalesStats.totalQuantity ?? externalStats?.totalSalesQty,
-              0
-            );
+        : historyList.length > 0
+          ? computedSalesQty
+          : toSafeNumber(apiSalesStats.totalQuantity ?? externalStats?.totalSalesQty, 0);
 
-      const grossSales = hasSalesApiData || historyList.length > 0
+      const grossSales = hasSalesApiData
         ? computedGrossSales
-        : hasActiveDateFilter(dateFilter)
-          ? 0
-          : toSafeNumber(
-              apiSalesStats.totalSales ?? externalStats?.totalSales,
-              0
-            );
+        : historyList.length > 0
+          ? computedGrossSales
+          : toSafeNumber(apiSalesStats.totalSales ?? externalStats?.totalSales, 0);
 
       let approvedReturnsQty = 0;
       let cancelledReturnsQty = 0;
@@ -446,9 +380,7 @@ export default function StateCard({
       let todaysCancelledReturnsAmount = 0;
 
       if (returnsResult.status === 'fulfilled') {
-        const returnsList = extractList(returnsResult.value, ['returns']).filter(
-          (row) => isWithinDateRange(row, dateFilter)
-        );
+        const returnsList = extractList(returnsResult.value, ['returns']);
         const customerReturns = returnsList.filter(
           (row) => String(row?.type || '').trim().toLowerCase() === 'customer'
         );
@@ -476,7 +408,10 @@ export default function StateCard({
           (sum, row) => sum + getReturnAmount(row),
           0
         );
-        todaysCancelledReturnsAmount = cancelledReturnsAmount;
+        todaysCancelledReturnsAmount = cancelledCustomerReturns.reduce((sum, row) => {
+          const rowDate = getRowDateStr(row);
+          return rowDate === todayStr ? sum + getReturnAmount(row) : sum;
+        }, 0);
         pendingReturnsQty = returnsList
           .filter((row) => normalizeStatus(row) === 'pending')
           .reduce((sum, row) => sum + getQuantity(row), 0);
@@ -492,14 +427,12 @@ export default function StateCard({
       const fallbackTodaysGross =
         hasSalesApiData || historyList.length > 0
           ? computedTodaysGrossSales
-          : hasActiveDateFilter(dateFilter)
-            ? 0
-            : toSafeNumber(
-                apiSalesStats.todaySales ??
-                  apiSalesStats.todaysSales ??
-                  externalStats?.todaysSales,
-                0
-              );
+          : toSafeNumber(
+              apiSalesStats.todaySales ??
+                apiSalesStats.todaysSales ??
+                externalStats?.todaysSales,
+              0
+            );
 
       const resolvedTodaysSales = Math.max(
         0,
@@ -507,10 +440,8 @@ export default function StateCard({
       );
 
       // ✅ Approved Returns -> laga jarayaa Current Stock
-      const periodStockIn = periodStockInQty + periodNetAdjustmentQty;
-
       const rawCurrentStock =
-        periodStockIn -
+        resolvedStockIn -
         resolvedStockOutQty -
         resolvedSalesQty -
         approvedReturnsQty;
@@ -523,7 +454,6 @@ export default function StateCard({
         adjustmentIncreaseQty,
         adjustmentDecreaseQty,
         netAdjustmentQty,
-        periodNetAdjustmentQty,
         totalStockInValue: resolvedStockInValue,
         totalStockOut: resolvedStockOutQty,
         pendingStockOutQty,
@@ -632,9 +562,9 @@ export default function StateCard({
       sub:
         stats.approvedReturnsQty > 0
           ? `-${formatNumber(stats.approvedReturnsQty)} approved returns`
-          : stats.periodNetAdjustmentQty !== 0
-            ? `${stats.periodNetAdjustmentQty >= 0 ? '+' : ''}${formatNumber(
-                stats.periodNetAdjustmentQty
+          : stats.netAdjustmentQty !== 0
+            ? `${stats.netAdjustmentQty >= 0 ? '+' : ''}${formatNumber(
+                stats.netAdjustmentQty
               )} adj`
             : null,
       icon: Box,
@@ -655,7 +585,7 @@ export default function StateCard({
       fill: 'rgba(245,158,11,0.12)',
     },
     {
-      label: 'Sales in Selected Period (Net)',
+      label: "Today's Sales (Net)",
       value: loading ? '...' : formatCurrency(stats.todaysSales),
       sub:
         stats.todaysCancelledReturnsAmount > 0
