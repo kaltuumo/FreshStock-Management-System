@@ -237,7 +237,7 @@ export default function Dashboard() {
           </div>
         </div>
 
-        {/* KPI Cards */}
+        {/* 1. KOR: KPI Cards (StateCard) */}
         <div className="mb-6">
           <StateCard
             dateFilter={filterPayload}
@@ -245,8 +245,24 @@ export default function Dashboard() {
           />
         </div>
 
-        {/* Recent Activities & Profit Summary Row */}
-        <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch mb-6">
+        {/* 2. KOR: Financial Cards */}
+        <div className="mb-6">
+          <FinancialCards
+            rangeLabel={rangeLabel}
+            dateFilter={filterPayload}
+          />
+        </div>
+
+        {/* 3. KOR: Sales Payment Overview Cards */}
+        <div className="mb-6">
+          <SalesSummaryCards
+            dateRange={rangeLabel}
+            dateFilter={filterPayload}
+          />
+        </div>
+
+        {/* 4. HOOS: Recent Activities & Profit Summary Row */}
+        <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
           <div className="lg:col-span-6 min-w-0 flex">
             <div className="w-full [&>div]:max-w-none [&>div]:h-full">
               <RecentActivities
@@ -266,20 +282,6 @@ export default function Dashboard() {
             </div>
           </div>
         </section>
-
-        {/* Bottom Financial Cards */}
-        <div className="mb-6">
-          <FinancialCards
-            rangeLabel={rangeLabel}
-            dateFilter={filterPayload}
-          />
-        </div>
-
-        {/* Sales Payment Overview Cards (ugu dambaysa) */}
-        <SalesSummaryCards
-          dateRange={rangeLabel}
-          dateFilter={filterPayload}
-        />
       </div>
     </div>
   );
